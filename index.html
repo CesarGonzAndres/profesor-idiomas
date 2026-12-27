@@ -112,6 +112,7 @@ small{color:var(--mute);display:block;margin-top:8px}
 const $ = id => document.getElementById(id);
 const LS = k => localStorage.getItem('pf_' + k);
 const setLS = (k, v) => localStorage.setItem('pf_' + k, v);
+const DEFAULT_URL = { compat: 'http://localhost:11434/v1' };
 const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b' };
 
 // ---------- Idiomas ----------
@@ -152,20 +153,32 @@ function markSession(minutes) {
 }
 
 // ---------- Ajustes ----------
+// Clave, modelo y URL se guardan por motor y al instante (no solo al llamar)
+const FIELDS = ['key', 'model', 'url'];
+const fk = (f, p) => f + '_' + (p || $('provider').value);
+function loadProviderFields() {
+  const p = $('provider').value;
+  $('key').value = LS(fk('key', p)) || '';
+  $('model').value = LS(fk('model', p)) || DEFAULT_MODEL[p];
+  $('url').value = LS(fk('url', p)) || DEFAULT_URL[p] || '';
+}
+function saveField(f) { setLS(fk(f), $(f).value.trim()); }
+FIELDS.forEach(f => $(f).addEventListener('input', () => saveField(f)));
+['lang', 'level', 'mode', 'provider'].forEach(f => $(f).addEventListener('change', () => setLS(f, $(f).value)));
+if (navigator.storage?.persist) navigator.storage.persist();
+
 function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
   $('level').value = LS('level') || 'A1';
   $('mode').value = LS('mode') || 'plan';
   $('provider').value = LS('provider') || 'anthropic';
-  $('key').value = LS('key') || '';
-  $('model').value = LS('model') || DEFAULT_MODEL[$('provider').value];
-  $('url').value = LS('url') || 'http://localhost:11434/v1';
+  loadProviderFields();
   syncProvider();
   renderTitle();
 }
 $('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
 function syncProvider() { $('urlRow').classList.toggle('hidden', $('provider').value !== 'compat'); }
-$('provider').onchange = () => { $('model').value = DEFAULT_MODEL[$('provider').value]; syncProvider(); };
+$('provider').onchange = () => { loadProviderFields(); syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
 
 // ---------- Prompt de la profesora ----------
@@ -326,7 +339,8 @@ async function handleUser(text) {
 async function startCall() {
   $('setupErr').textContent = '';
   if (!$('key').value.trim() && $('provider').value !== 'compat') { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
-  ['lang', 'level', 'mode', 'provider', 'key', 'model', 'url'].forEach(k => setLS(k, $(k).value));
+  ['lang', 'level', 'mode', 'provider'].forEach(k => setLS(k, $(k).value));
+  FIELDS.forEach(saveField);
   // Pedir permiso de micrófono dentro del gesto del usuario
   if (navigator.mediaDevices?.getUserMedia) {
     try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
