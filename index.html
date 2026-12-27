@@ -142,7 +142,7 @@ const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash
 
 // ---------- Idiomas ----------
 const LANGS = {
-  fr: { name: 'francés', flag: '🇫🇷', teacher: 'Madame Claire', tts: 'fr-FR', extra: '' },
+  fr: { name: 'francés', flag: '🇫🇷', teacher: 'Madame Claire', tts: 'fr-FR', extra: 'Tutea al alumno (tu).' },
   zh: { name: 'chino mandarín', flag: '🇨🇳', teacher: 'Lǎoshī Mei (美老师)', tts: 'zh-CN', extra: 'Escribe en caracteres simplificados. En el campo "es" incluye siempre el pinyin con tonos de lo que dices y su traducción. Introduce los tonos poco a poco y practica pronunciación.' },
   en: { name: 'inglés', flag: '🇬🇧', teacher: 'Teacher Emma', tts: 'en-US', extra: '' },
   de: { name: 'alemán', flag: '🇩🇪', teacher: 'Frau Anna', tts: 'de-DE', extra: '' },
@@ -210,15 +210,24 @@ $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(
 
 // ---------- Prompt de la profesora ----------
 const DAY_TOPICS = ['Saludar y presentarse', 'Países, nacionalidades y profesiones', 'Números, edad y datos personales', 'La familia', 'Pedir en un café o restaurante', 'Comida y gustos', 'Repaso y juego de rol libre', 'La hora y los días', 'Rutina diaria', 'La casa y los lugares', 'Direcciones y transporte', 'Comprar en una tienda', 'Ropa y colores', 'Repaso y juego de rol', 'El clima y las estaciones', 'Hablar del pasado reciente', 'Planes de fin de semana', 'Hotel y viajes', 'Aeropuerto y estación', 'El cuerpo y la salud (ir al médico)', 'Repaso y juego de rol', 'Trabajo y estudios', 'Pasatiempos', 'Dar opiniones y justificarlas', 'Invitar y quedar con alguien', 'Hablar por teléfono', 'Contar una anécdota', 'Resolver un problema (queja, devolución)', 'Mini entrevista de presentación', 'Gran repaso: conversación libre'];
-const MAXW = { A0: 14, A1: 24, A2: 38, B1: 60, B2: 90 };   // tope de palabras por respuesta (se impone en código)
+const MAXW = { A0: 14, A1: 16, A2: 28, B1: 55, B2: 90 };
+const MINW = { B1: 14, B2: 24 };   // tope de palabras por respuesta (se impone en código)
+const LEVEL_EXAMPLE = {
+  fr: {
+    A1: 'Ejemplo de tu turno en A1: "Ah, tu aimes le café ! Moi aussi. Tu préfères le café ou le thé ?"',
+    A2: 'Ejemplo de tu turno en A2: "Ah, tu as visité Lyon ? Moi, j\'y suis allée l\'an dernier avec une amie. Qu\'est-ce que tu as aimé là-bas ?"',
+    B1: 'Ejemplo de tu turno en B1: "Ah oui, je comprends, le trafic peut vraiment gâcher une journée. Moi, quand j\'habitais à Paris, je prenais le vélo pour éviter ça. Et toi, tu as déjà essayé une autre façon de te déplacer, ou tu n\'as pas vraiment le choix ?"',
+    B2: 'Ejemplo de tu turno en B2: "C\'est un point de vue intéressant, mais est-ce qu\'on ne risque pas de sous-estimer les inégalités que ça crée ? Si une partie des métiers disparaît, qui va vraiment en profiter, à ton avis, et à quelles conditions ça pourrait bien se passer ?"'
+  }
+};
 function levelSpec(level, name) {
   return {
     A0: `NIVEL A0, DESDE CERO: el alumno NO sabe nada de ${name}. Guía tú, en español (más del 80% de lo que dices). Cada turno enseña UNA sola palabra o frase nueva de 1 a 4 palabras (campo "fr"), explica en español qué significa y cómo se pronuncia con letras españolas (campo "ex", "ex_pos":"before") y pídele que la repita. NUNCA hagas preguntas abiertas en ${name} ni frases largas. Cuando conozca 3 o 4 expresiones, pregunta algo que se conteste repitiendo o eligiendo una de ellas. Avanza paso a paso desde los saludos.`,
-    A1: `NIVEL A1: frases de 4 a 8 palabras, solo tiempo presente, unas 300 palabras muy frecuentes. Cada turno: una frase corta y una pregunta de sí/no o para elegir ("café ou thé ?"). Dale siempre un modelo de respuesta ("Tu peux dire : …"). Español solo para explicaciones breves.`,
+    A1: `NIVEL A1: PROHIBIDO usar pasado, futuro, subjuntivo y frases relativas (qui, que). Solo presente y unas 300 palabras muy frecuentes. Cada turno: UNA frase de máximo 8 palabras y UNA pregunta de máximo 6 palabras, de sí/no o para elegir ("café ou thé ?"). Dale siempre un modelo de respuesta ("Tu peux dire : …"). Español solo para explicaciones breves.`,
     A2: `NIVEL A2: frases de 6 a 12 palabras, 1-2 frases por turno. Presente, pasado reciente y futuro cercano, conectores simples (y, pero, porque). Preguntas abiertas concretas sobre su vida ("¿qué hiciste ayer?"). Español solo si se atasca.`,
     B1: `NIVEL B1: ritmo natural pero claro, 2-3 frases por turno, todos los tiempos comunes. Pide opiniones y razones ("¿por qué?"), anécdotas y planes. No uses español salvo que lo pida.`,
     B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
-  }[level] || '';
+  }[level] + ((LEVEL_EXAMPLE[$('lang').value] || {})[level] ? '\n' + LEVEL_EXAMPLE[$('lang').value][level] : '') || '';
 }
 let learnedNow = [];
 function systemPrompt() {
@@ -414,9 +423,10 @@ async function askLLM(userText) {
   let raw = await callLLM(sys, history), rep = parseReply(raw);
   // Los modelos pequeños se alargan: si se pasa del tope del nivel, se le pide reescribir más corto (una sola vez)
   const lvl = $('level').value, words = rep.fr.trim().split(/\s+/).length;
-  if (MAXW[lvl] && words > MAXW[lvl]) {
+  if ((MAXW[lvl] && words > MAXW[lvl]) || (MINW[lvl] && words < MINW[lvl] && userText.trim().split(/\s+/).length > 5)) {
+    const tooLong = words > (MAXW[lvl] || 999);
     try {
-      const r2 = await callLLM(sys + `\n\nATENCIÓN: tu respuesta anterior tenía ${words} palabras en "fr"; el máximo para el nivel ${lvl} es ${MAXW[lvl]}. Reescríbela más corta y más simple, con el mismo formato JSON.`, history);
+      const r2 = await callLLM(sys + `\n\nATENCIÓN: tu respuesta anterior tenía ${words} palabras en "fr". ${tooLong ? `El máximo para el nivel ${lvl} es ${MAXW[lvl]}: reescríbela más corta y más simple` : `Para el nivel ${lvl} debe tener al menos ${MINW[lvl]} palabras: reescríbela con más contenido (reacción, algo tuyo y una pregunta que lo haga razonar)`}, con el mismo formato JSON.`, history);
       const p2 = parseReply(r2);
       if (p2.fr.trim()) { raw = r2; rep = p2; }
     } catch {}
@@ -433,6 +443,10 @@ function parseReply(raw) {
       return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', nw: nw.map(String).filter(Boolean) };
     } catch {}
   }
+  // JSON roto: se rescatan los campos con expresiones regulares
+  const grab = k => { const m = new RegExp('"?' + k + '"?\\s*:\\s*"?([\\s\\S]*?)"?\\s*(?:,\\s*"?(?:fr|es|ex|ex_pos|new)"?\\s*:|\\}|$)').exec(raw); return m ? m[1].trim() : ''; };
+  const fr = grab('fr');
+  if (fr) return { fr, es: grab('es'), ex: grab('ex'), exPos: grab('ex_pos') === 'after' ? 'after' : 'before', nw: [] };
   return { fr: raw.replace(/[{}"]/g, ''), es: '', ex: '', exPos: 'before', nw: [] };
 }
 
@@ -537,6 +551,15 @@ function listen() {
   try { rec.start(); } catch { setTimeout(listen, 500); }
 }
 
+const NOT_UNDERSTOOD = /\b(no (te )?(entiendo|entend[ií]|comprendo|comprend[ií]|capto)|no s[eé] qu[eé]|qu[eé] (significa|quiere decir|dijiste)|otra vez|je ne comprends pas|je n'ai pas compris|r[eé]p[eè]te)\b/i;
+async function explainLast(text) {
+  const lastA = [...history].reverse().find(m => m.role === 'assistant');
+  if (!lastA) return null;
+  const last = parseReply(lastA.text).fr, name = L().name;
+  const expl = (await callLLM(`Eres un profesor de ${name} para hispanohablantes. Responde SOLO en español, en texto plano, máximo 2 frases cortas, sin comillas ni formato.`, [{ role: 'user', text: `Mi alumno no entendió esta frase en ${name}: «${last}». Explícale en español qué significa y dale un ejemplo muy corto en ${name} con su traducción.` }], 220, false)).trim();
+  history.push({ role: 'user', text }, { role: 'assistant', text: JSON.stringify({ fr: last, es: expl }) });
+  return { fr: last, es: expl, ex: expl, exPos: 'before', nw: [], slow: true };
+}
 async function handleUser(text, shown) {
   if (busy) return;
   busy = true;
@@ -545,7 +568,8 @@ async function handleUser(text, shown) {
   addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
   try {
-    const r = await askLLM(text);
+    const r = (NOT_UNDERSTOOD.test(text) && await explainLast(text)) || await askLLM(text);
+    const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', r.fr, r.es);
     addVocab(r.nw);
     setState('speaking', 'El profesor habla…');
@@ -553,6 +577,7 @@ async function handleUser(text, shown) {
     if (r.ex && r.exPos !== 'after') await sayEs(r.ex);
     await speak(r.fr);
     if (r.ex && r.exPos === 'after') await sayEs(r.ex);
+    slowMode = sv;
   } catch (e) {
     addMsg('t', '⚠️ ' + e.message);
     history.pop();
@@ -748,7 +773,7 @@ $('orb').onclick = () => {
 };
 const lessonKey = cmd => { lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
 const quick = (text, shown) => { if (inCall && !busy) handleUser(text, shown); };
-$('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí. Explícamelo en español con otras palabras y con un ejemplo, y luego dímelo otra vez en ' + L().name + ' más fácil.', '🤔 No entendí');
+$('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí', '🤔 No entendí');
 $('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey('repeat'); quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
 $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
 $('cSkip').onclick = () => lessonKey('skip');
