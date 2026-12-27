@@ -75,7 +75,8 @@ small{color:var(--mute);display:block;margin-top:8px}
       </select>
       <label for="level">Tu nivel</label>
       <select id="level">
-        <option value="A1">A1 · Principiante total</option>
+        <option value="A0">Desde cero (no sé nada)</option>
+        <option value="A1">A1 · Principiante</option>
         <option value="A2">A2 · Básico</option>
         <option value="B1">B1 · Intermedio</option>
         <option value="B2">B2 · Intermedio alto</option>
@@ -121,6 +122,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       <button class="chip" id="cNo">🤔 No entendí</button>
       <button class="chip" id="cSlow">🐢 Más despacio</button>
       <button class="chip" id="cRep">🔁 Repite</button>
+      <button class="chip hidden" id="cSkip">⏭ Siguiente</button>
     </div>
     <div class="controls">
       <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
@@ -192,7 +194,7 @@ if (navigator.storage?.persist) navigator.storage.persist();
 
 function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
-  $('level').value = LS('level') || 'A1';
+  $('level').value = LS('level') || 'A0';
   $('mode').value = LS('mode') || 'plan';
   $('provider').value = LS('provider') || 'auto';
   loadProviderFields();
@@ -208,17 +210,22 @@ $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(
 
 // ---------- Prompt de la profesora ----------
 const DAY_TOPICS = ['Saludar y presentarse', 'Países, nacionalidades y profesiones', 'Números, edad y datos personales', 'La familia', 'Pedir en un café o restaurante', 'Comida y gustos', 'Repaso y juego de rol libre', 'La hora y los días', 'Rutina diaria', 'La casa y los lugares', 'Direcciones y transporte', 'Comprar en una tienda', 'Ropa y colores', 'Repaso y juego de rol', 'El clima y las estaciones', 'Hablar del pasado reciente', 'Planes de fin de semana', 'Hotel y viajes', 'Aeropuerto y estación', 'El cuerpo y la salud (ir al médico)', 'Repaso y juego de rol', 'Trabajo y estudios', 'Pasatiempos', 'Dar opiniones y justificarlas', 'Invitar y quedar con alguien', 'Hablar por teléfono', 'Contar una anécdota', 'Resolver un problema (queja, devolución)', 'Mini entrevista de presentación', 'Gran repaso: conversación libre'];
-const L1_RULE = {
-  A1: 'Da instrucciones y explicaciones en español, muy breves; el resto de la conversación en el idioma meta.',
-  A2: 'Usa español solo para explicar algo difícil o cuando el alumno se atasque.',
-  B1: 'Casi todo en el idioma meta; español solo para aclarar.',
-  B2: 'Prácticamente todo en el idioma meta.'
-};
+const MAXW = { A0: 14, A1: 24, A2: 38, B1: 60, B2: 90 };   // tope de palabras por respuesta (se impone en código)
+function levelSpec(level, name) {
+  return {
+    A0: `NIVEL A0, DESDE CERO: el alumno NO sabe nada de ${name}. Guía tú, en español (más del 80% de lo que dices). Cada turno enseña UNA sola palabra o frase nueva de 1 a 4 palabras (campo "fr"), explica en español qué significa y cómo se pronuncia con letras españolas (campo "ex", "ex_pos":"before") y pídele que la repita. NUNCA hagas preguntas abiertas en ${name} ni frases largas. Cuando conozca 3 o 4 expresiones, pregunta algo que se conteste repitiendo o eligiendo una de ellas. Avanza paso a paso desde los saludos.`,
+    A1: `NIVEL A1: frases de 4 a 8 palabras, solo tiempo presente, unas 300 palabras muy frecuentes. Cada turno: una frase corta y una pregunta de sí/no o para elegir ("café ou thé ?"). Dale siempre un modelo de respuesta ("Tu peux dire : …"). Español solo para explicaciones breves.`,
+    A2: `NIVEL A2: frases de 6 a 12 palabras, 1-2 frases por turno. Presente, pasado reciente y futuro cercano, conectores simples (y, pero, porque). Preguntas abiertas concretas sobre su vida ("¿qué hiciste ayer?"). Español solo si se atasca.`,
+    B1: `NIVEL B1: ritmo natural pero claro, 2-3 frases por turno, todos los tiempos comunes. Pide opiniones y razones ("¿por qué?"), anécdotas y planes. No uses español salvo que lo pida.`,
+    B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
+  }[level] || '';
+}
+let learnedNow = [];
 function systemPrompt() {
   const level = $('level').value, mode = $('mode').value, day = progress().day || 1;
   const lg = L();
   const modeText = {
-    plan: `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`,
+    plan: level === 'A0' ? `Plan desde cero: avanza muy despacio, de saludo en saludo; recuerda que cada turno enseña UNA sola expresión nueva.` : `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`,
     free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
     role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
   }[mode];
@@ -228,7 +235,8 @@ ${modeText}
 PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
 
 MÉTODO:
-- Habla en ${lg.name} a un nivel apenas por encima del alumno (A1: frases de 3-7 palabras y vocabulario muy frecuente). Si no entiende, baja el nivel. ${L1_RULE[level] || L1_RULE.B1}
+- Respeta ESTRICTAMENTE el nivel del alumno, un poco por encima como mucho. Si no entiende, baja el nivel.
+${levelSpec(level, lg.name)}${learnedNow.length ? `\nFrases que el alumno acaba de aprender (en este diálogo SOLO puedes usar estas, y haz preguntas que se contesten con ellas): ${learnedNow.join(' | ')}` : ''}
 - El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.
 - Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
 
@@ -345,7 +353,7 @@ async function callLLM(system, msgs, maxTokens = 400, json = true) {
   if (provider === 'compat' || provider === 'service') {
     const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(engine.headers || {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
     });
     const j = await r.json();
@@ -402,9 +410,19 @@ async function askLLM(userText) {
   const mem = LS(memKey()), parts = [systemPrompt()];
   if (mem) parts.push('Notas de sesiones anteriores con este alumno (úsalas para dar continuidad, sin leerlas en voz alta):\n' + mem);
   if (sessionSummary) parts.push('Resumen de lo ocurrido antes en esta llamada:\n' + sessionSummary);
-  const raw = await callLLM(parts.join('\n\n'), history);
+  const sys = parts.join('\n\n');
+  let raw = await callLLM(sys, history), rep = parseReply(raw);
+  // Los modelos pequeños se alargan: si se pasa del tope del nivel, se le pide reescribir más corto (una sola vez)
+  const lvl = $('level').value, words = rep.fr.trim().split(/\s+/).length;
+  if (MAXW[lvl] && words > MAXW[lvl]) {
+    try {
+      const r2 = await callLLM(sys + `\n\nATENCIÓN: tu respuesta anterior tenía ${words} palabras en "fr"; el máximo para el nivel ${lvl} es ${MAXW[lvl]}. Reescríbela más corta y más simple, con el mismo formato JSON.`, history);
+      const p2 = parseReply(r2);
+      if (p2.fr.trim()) { raw = r2; rep = p2; }
+    } catch {}
+  }
   history.push({ role: 'assistant', text: raw });
-  return parseReply(raw);
+  return rep;
 }
 function parseReply(raw) {
   const m = raw.match(/\{[\s\S]*\}/);
@@ -478,7 +496,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Tiempo de espera tras tu última palabra antes de que el profesor responda (los aprendices hacen pausas largas al pensar)
-const silenceMs = () => ({ A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[$('level').value] || 3000);
+const silenceMs = () => ({ A0: 5000, A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[$('level').value] || 3000);
 function clearPending() { clearTimeout(sendTimer); sendTimer = null; pending = ''; }
 function flushPending() {
   clearTimeout(sendTimer); sendTimer = null;
@@ -554,6 +572,122 @@ function addVocab(list) {
   for (const w of vocab) { const c = document.createElement('span'); c.textContent = w; box.appendChild(c); }
 }
 
+// ---------- Curso "desde cero" guiado por código (francés) ----------
+// Aquí la secuencia no depende del modelo: se enseña UNA frase a la vez, con significado y pronunciación, y se comprueba que la repitas.
+const I = (t, es, pron, alt = []) => ({ t, es, pron, alt });
+const CURRICULUM = {
+  fr: [
+    { topic: 'Saludos', items: [I('Bonjour', 'hola, buenos días', 'bon-yur'), I('Salut', 'hola, entre amigos', 'sa-lü'), I('Bonsoir', 'buenas noches (al llegar)', 'bon-suár'), I('Au revoir', 'adiós', 'o-re-vuár'), I('Merci', 'gracias', 'mer-sí'), I("S'il vous plaît", 'por favor', 'sil-vu-plé'), I('Oui', 'sí', 'uí'), I('Non', 'no', 'non')] },
+    { topic: 'Presentarse', items: [I("Je m'appelle", 'me llamo', 'yhe ma-pel'), I("Comment tu t'appelles ?", '¿cómo te llamas?', 'ko-man tü ta-pel'), I('Enchanté', 'encantado', 'an-shan-té'), I('Comment ça va ?', '¿cómo estás?', 'ko-man sa va'), I('Ça va bien', 'estoy bien', 'sa va bién'), I('Et toi ?', '¿y tú?', 'é tuá'), I('Pas mal', 'no está mal', 'pa mal')] },
+    { topic: 'Pedir lo básico', items: [I('Je voudrais', 'quisiera', 'yhe vu-dré'), I('Un café', 'un café', 'en ka-fé'), I("De l'eau", 'agua', 'de lo'), I('Combien ça coûte ?', '¿cuánto cuesta?', 'kon-bién sa kut'), I("L'addition, s'il vous plaît", 'la cuenta, por favor', 'la-di-sión sil-vu-plé'), I('Je ne comprends pas', 'no entiendo', 'yhe ne kon-pran pa'), I('Vous pouvez répéter ?', '¿puede repetir?', 'vu pu-vé re-pe-té')] },
+    { topic: 'Números del 1 al 10', items: [I('Un', 'uno', 'en', ['1']), I('Deux', 'dos', 'dö', ['2']), I('Trois', 'tres', 'truá', ['3']), I('Quatre', 'cuatro', 'katr', ['4']), I('Cinq', 'cinco', 'senk', ['5']), I('Six', 'seis', 'sis', ['6']), I('Sept', 'siete', 'set', ['7']), I('Huit', 'ocho', 'uit', ['8']), I('Neuf', 'nueve', 'nöf', ['9']), I('Dix', 'diez', 'dis', ['10'])] },
+    { topic: 'Sobrevivir de viaje', items: [I('Où est… ?', '¿dónde está…?', 'u é'), I('Les toilettes', 'el baño', 'lé tuá-let'), I('Je suis de', 'soy de', 'yhe sui de'), I("J'habite à", 'vivo en', 'yha-bit a'), I('Excusez-moi', 'disculpe', 'ek-skü-sé muá'), I('Vous parlez espagnol ?', '¿habla español?', 'vu par-lé es-pa-ñol'), I('Je parle un peu français', 'hablo un poco de francés', 'yhe parl en pö fran-sé')] },
+    { topic: 'La familia', items: [I('Ma famille', 'mi familia', 'ma fa-mi-y'), I('Ma mère', 'mi madre', 'ma mer'), I('Mon père', 'mi padre', 'mon per'), I('Mon frère', 'mi hermano', 'mon frer'), I('Ma sœur', 'mi hermana', 'ma sör'), I("J'ai un fils", 'tengo un hijo', 'yhé en fis'), I("J'ai une fille", 'tengo una hija', 'yhé ün fi-y')] },
+    { topic: 'Comida y gustos', items: [I("J'aime", 'me gusta', 'yhem'), I("Je n'aime pas", 'no me gusta', 'yhe nem pa'), I("C'est bon", 'está rico', 'sé bon'), I("J'ai faim", 'tengo hambre', 'yhé fen'), I("J'ai soif", 'tengo sed', 'yhé suaf'), I('Du pain', 'pan', 'dü pen'), I('Un croissant', 'un croissant', 'en kruá-san')] },
+    { topic: 'La hora y los días', items: [I('Quelle heure est-il ?', '¿qué hora es?', 'kel ör e-til'), I('Il est trois heures', 'son las tres', 'il é truá zör'), I("Aujourd'hui", 'hoy', 'o-yhur-dui'), I('Demain', 'mañana', 'de-men'), I('Lundi', 'lunes', 'len-di'), I('Ce matin', 'esta mañana', 'se ma-ten'), I('À bientôt', 'hasta pronto', 'a bien-tó')] }
+  ]
+};
+const a0Done = () => Number(LS('a0_' + $('lang').value) || 0);
+const lessonAvailable = () => $('level').value === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
+
+const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function matches(heardList, item) {
+  const targets = [item.t, ...item.alt].map(norm).filter(Boolean);
+  return (heardList || []).some(h => { const n = norm(h); return targets.some(t => n.includes(t) || (n && 1 - lev(n, t) / Math.max(n.length, t.length) >= 0.6)); });
+}
+
+let lessonActive = false, lessonCmd = null;
+const alive = () => { if (!inCall || !lessonActive) throw new Error('lesson-stop'); };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const PRAISE = ['¡Muy bien!', '¡Perfecto!', '¡Eso es!', '¡Qué bien suena!', '¡Excelente!', '¡Así se dice!'];
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+// Escucha una sola respuesta corta. Devuelve la lista de transcripciones posibles ([] si no hablaste, null si no hay micrófono).
+function listenOnce(maxMs = 9000) {
+  return new Promise(res => {
+    if (!SR || muted) return res(null);
+    const r = rec = new SR(); let out = [], done = false;
+    const fin = v => { if (done) return; done = true; clearTimeout(tm); try { r.abort(); } catch {} res(v); };
+    const tm = setTimeout(() => fin(out), maxMs);
+    r.lang = L().tts; r.interimResults = false; r.maxAlternatives = 4;
+    r.onresult = e => { for (const x of e.results) for (let i = 0; i < x.length; i++) out.push(x[i].transcript); };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') fin(null); };
+    r.onend = () => fin(out);
+    try { r.start(); } catch { fin(null); }
+  });
+}
+function say(frText, esText) { addMsg('t', frText, esText); }
+
+let currentItem = null;
+async function teachItem(it, quiz) {
+  currentItem = it; let silentTries = 0;
+  for (let round = 0; round < 3; round++) {
+    alive();
+    lessonCmd = null;
+    const slow = slowMode || round > 0;
+    if (round === 0 && !quiz) {
+      say(it.t, `${it.es} · se pronuncia «${it.pron}»`);
+      setState('speaking', 'Escucha…');
+      await sayEs('Escucha.'); alive();
+      await speak(it.t); alive();
+      await sayEs(`Significa: ${it.es}. Se pronuncia: ${it.pron}.`); alive();
+      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();
+      await sayEs('Ahora repite tú.'); alive();
+    } else if (round > 0) {
+      await sayEs(round === 1 ? 'Casi. Escucha otra vez.' : 'Una vez más, tú puedes.'); alive();
+      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();
+      await sayEs('Repite.'); alive();
+    }
+    setState('listening', quiz ? 'Dilo en francés…' : 'Repite: ' + it.t + '  (' + it.pron + ')');
+    const heard = lessonCmd ? [] : await listenOnce(quiz ? 12000 : 9000); alive();
+    if (lessonCmd === 'skip') return 'skip';
+    if (lessonCmd === 'repeat') { round = -1; continue; }
+    if (lessonCmd === 'explain') { await sayEs(`Se dice ${it.t}, y significa ${it.es}. Se pronuncia: ${it.pron}. Fíjate: ${it.pron.replace(/-/g, ' ')}.`); alive(); round = -1; continue; }
+    if (heard === null) return 'nomic';
+    if (heard.length) addMsg('u', heard[0]);
+    else if (!quiz) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 3) return 'fail'; continue; }
+    if (matches(heard, it)) { await sayEs(pick(PRAISE)); alive(); return 'ok'; }
+    if (quiz) { await sayEs('Se dice:'); alive(); await speak(it.t); alive(); return 'fail'; }
+  }
+  await sayEs('No pasa nada, lo repasamos al final.'); alive();
+  return 'fail';
+}
+
+async function runLesson() {
+  const idx = a0Done(), les = CURRICULUM[$('lang').value][idx];
+  lessonActive = true; busy = true; learnedNow = [];
+  $('cSkip').classList.remove('hidden');
+  try {
+    addMsg('t', `Lección ${idx + 1}: ${les.topic}`);
+    await sayEs(`¡Hola! Soy ${L().teacher}. Hoy es tu lección ${idx + 1}: ${les.topic}. Vamos paso a paso: yo digo una frase, te explico qué significa, y tú la repites. Sin prisa.`); alive();
+    const weak = [];
+    for (const it of les.items) { if (await teachItem(it, false) === 'fail') weak.push(it); learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; }
+    // Repaso: primero lo que costó, luego una muestra al azar
+    const rest = les.items.filter(i => !weak.includes(i)).sort(() => Math.random() - 0.5).slice(0, Math.max(0, 4 - weak.length));
+    if (weak.length || rest.length) {
+      alive(); await sayEs('Ahora un repaso rápido. Yo te digo el significado y tú me dices la frase en francés.');
+      for (const it of [...weak, ...rest]) {
+        alive(); say('¿Cómo se dice…?', it.es);
+        await sayEs(`¿Cómo se dice: ${it.es}?`);
+        await teachItem(it, true);
+      }
+    }
+    alive();
+    LS('a0_' + $('lang').value) === null && setLS('a0_' + $('lang').value, '0');
+    setLS('a0_' + $('lang').value, String(idx + 1));
+    addMsg('t', `🎉 Lección ${idx + 1} completada`);
+    await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora vamos a practicarlas en una mini conversación.`);
+  } catch (e) { if (e.message !== 'lesson-stop') { addMsg('t', '⚠️ ' + e.message); } lessonActive = false; busy = false; $('cSkip').classList.add('hidden'); return; }
+  lessonActive = false; busy = false; $('cSkip').classList.add('hidden');
+  if (inCall) await handleUser('(Empieza la mini conversación usando solo las frases de la lección.)', '🎬 Mini conversación');
+}
+
 async function startCall() {
   // Desbloquear la síntesis de voz en móviles
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
@@ -579,6 +713,8 @@ async function startCall() {
   $('call').classList.remove('hidden');
   inCall = true; muted = false; startedAt = Date.now(); keepAwake();
   $('mute').textContent = '🎤';
+  learnedNow = [];
+  if (lessonAvailable()) { await runLesson(); return; }
   await handleUser('(El alumno acaba de llamar. Saluda y empieza la sesión.)');
   // El primer mensaje del usuario es artificial: no lo mostramos
   const first = $('log').querySelector('.msg.u'); if (first) first.remove();
@@ -586,7 +722,7 @@ async function startCall() {
 
 function hangUp() {
   if (inCall) { markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
-  inCall = false; busy = false; releaseWake();
+  inCall = false; busy = false; lessonActive = false; releaseWake();
   try { rec && rec.abort(); } catch {}
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   $('call').classList.add('hidden');
@@ -610,10 +746,12 @@ $('orb').onclick = () => {
   if (!inCall || busy || muted) return;
   if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
 };
+const lessonKey = cmd => { lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
 const quick = (text, shown) => { if (inCall && !busy) handleUser(text, shown); };
-$('cNo').onclick = () => quick('No entendí. Explícamelo en español con otras palabras y con un ejemplo, y luego dímelo otra vez en ' + L().name + ' más fácil.', '🤔 No entendí');
-$('cSlow').onclick = () => { slowMode = true; quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
-$('cRep').onclick = () => quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
+$('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí. Explícamelo en español con otras palabras y con un ejemplo, y luego dímelo otra vez en ' + L().name + ' más fácil.', '🤔 No entendí');
+$('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey('repeat'); quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
+$('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
+$('cSkip').onclick = () => lessonKey('skip');
 $('start').onclick = startCall;
 $('hang').onclick = hangUp;
 $('mute').onclick = () => {
