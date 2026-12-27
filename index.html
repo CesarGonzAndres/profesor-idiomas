@@ -433,8 +433,13 @@ $('test').onclick = async () => {
   const out = $('testOut'); out.textContent = 'Probando…'; out.style.color = '';
   try {
     const base = $('url').value.trim().replace(/\/$/, '');
-    const r = await fetch(base + ($('provider').value === 'opencode' ? '/v1/chat/completions'.replace('/v1', '') : '/models'), $('provider').value === 'opencode' ? { method: 'OPTIONS' } : {});
-    if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+    if ($('provider').value === 'opencode') {
+      // Cualquier respuesta HTTP (aunque sea 400/500 por falta de clave) prueba que el proxy y el CORS funcionan
+      await fetch(base + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    } else {
+      const r = await fetch(base + '/models');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+    }
     out.textContent = '✅ Conexión correcta'; out.style.color = 'var(--ok)';
   } catch (e) {
     out.textContent = '❌ No conecta (' + e.message + '). Revisa que el servidor esté encendido, la URL y el permiso CORS.'; out.style.color = 'var(--bad)';
