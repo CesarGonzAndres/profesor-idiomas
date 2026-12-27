@@ -76,14 +76,15 @@ small{color:var(--mute);display:block;margin-top:8px}
       </select>
       <label for="provider">Motor de IA</label>
       <select id="provider">
+        <option value="compat">Local (Ollama, LM Studio…) · gratis</option>
         <option value="anthropic">Claude (Anthropic) · de pago por uso</option>
         <option value="gemini">Gemini (Google) · tiene capa gratuita</option>
-        <option value="compat">Local / compatible con OpenAI (Ollama, LM Studio…)</option>
+        <option value="opencode">OpenCode (vía proxy local en tu PC)</option>
       </select>
       <div id="urlRow" class="hidden"><label for="url">URL base (termina en /v1)</label>
       <input type="text" id="url" placeholder="http://localhost:11434/v1">
       <small>Ollama: <code>http://localhost:11434/v1</code> · LM Studio: <code>http://localhost:1234/v1</code>. Hay que permitir esta web en el servidor (CORS); pasos en el README. Si Chrome pregunta por acceso a la red local, acepta.</small></div>
-      <label for="key">Tu clave de API</label>
+      <label for="key">Tu clave de API <span style="opacity:.7">(no hace falta en Local ni OpenCode)</span></label>
       <input type="password" id="key" autocomplete="off" placeholder="Pega tu clave aquí">
       <label for="model">Modelo</label>
       <input type="text" id="model">
@@ -112,8 +113,8 @@ small{color:var(--mute);display:block;margin-top:8px}
 const $ = id => document.getElementById(id);
 const LS = k => localStorage.getItem('pf_' + k);
 const setLS = (k, v) => localStorage.setItem('pf_' + k, v);
-const DEFAULT_URL = { compat: 'http://localhost:11434/v1' };
-const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b' };
+const DEFAULT_URL = { compat: 'http://localhost:11434/v1', opencode: 'http://127.0.0.1:8787/v1' };
+const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b', opencode: 'claude-haiku-5-5' };
 
 // ---------- Idiomas ----------
 const LANGS = {
@@ -171,13 +172,13 @@ function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
   $('level').value = LS('level') || 'A1';
   $('mode').value = LS('mode') || 'plan';
-  $('provider').value = LS('provider') || 'anthropic';
+  $('provider').value = LS('provider') || 'compat';
   loadProviderFields();
   syncProvider();
   renderTitle();
 }
 $('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
-function syncProvider() { $('urlRow').classList.toggle('hidden', $('provider').value !== 'compat'); }
+function syncProvider() { $('urlRow').classList.toggle('hidden', !['compat', 'opencode'].includes($('provider').value)); }
 $('provider').onchange = () => { loadProviderFields(); syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
 
@@ -218,10 +219,10 @@ async function askLLM(userText) {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error?.message || r.statusText);
     raw = j.content.map(c => c.text || '').join('');
-  } else if (provider === 'compat') {
+  } else if (provider === 'compat' || provider === 'opencode') {
     const r = await fetch($('url').value.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+      headers: { 'content-type': 'application/json', ...(key && provider === 'compat' ? { authorization: 'Bearer ' + key } : {}) },
       body: JSON.stringify({ model, max_tokens: 400, messages: [{ role: 'system', content: systemPrompt() }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
     });
     const j = await r.json();
@@ -338,7 +339,7 @@ async function handleUser(text) {
 
 async function startCall() {
   $('setupErr').textContent = '';
-  if (!$('key').value.trim() && $('provider').value !== 'compat') { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
+  if (!$('key').value.trim() && !['compat', 'opencode'].includes($('provider').value)) { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
   ['lang', 'level', 'mode', 'provider'].forEach(k => setLS(k, $(k).value));
   FIELDS.forEach(saveField);
   // Pedir permiso de micrófono dentro del gesto del usuario

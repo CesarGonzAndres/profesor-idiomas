@@ -18,3 +18,12 @@ La clave de API se escribe en la app y se guarda solo en el `localStorage` del n
    - LM Studio: activa "Enable CORS" en el servidor local.
 3. En la app: motor "Local", URL `http://localhost:11434/v1`, modelo `gemma3:12b` (ya viene por defecto), clave vacía.
 4. Si Chrome pide permiso de "acceso a la red local", acepta. Safari bloquea http desde una página https.
+
+## OpenCode como respaldo (proxy local, Windows)
+La API de OpenCode no admite llamadas directas desde una web (no responde al preflight CORS), así que se usa un proxy en tu PC.
+1. Requiere Node 18+ (`node -v`).
+2. Guarda tu clave de OpenCode en `%APPDATA%\profesor-idiomas\opencode.key` (un archivo de texto con solo la clave; fuera del repositorio). Alternativa: variable de entorno `OPENCODE_API_KEY`.
+3. Ejecuta `proxy\iniciar-proxy.cmd` (o `node proxy\opencode-proxy.js`) y déjalo abierto.
+4. En la app elige el motor **OpenCode (vía proxy local)**. URL `http://127.0.0.1:8787/v1`, modelo `claude-haiku-5-5` (cámbialo por cualquier id de https://opencode.ai/inference/v1/models; los modelos "free" de OpenCode solo funcionan dentro de OpenCode).
+
+El proxy escucha solo en 127.0.0.1, rechaza cualquier petición cuyo origen no sea `https://cesargonzandres.github.io` y nunca expone la clave a la web.
