@@ -7,5 +7,5 @@ window.PI_CONFIG = {
   // Canal donde el servicio del PC anuncia su dirección, firmada.
   ntfyTopic: 'pi-aa295f71456f832f24e5',
   // Clave pública (JWK) con la que se verifica la firma del anuncio. La genera el servicio en el primer arranque.
-  announceKey: null
+  announceKey: { kty: 'EC', crv: 'P-256', x: 'CaEhkKjrKoGCzdhqVFwNmrLq2Rt1tLZeHAFC_1YmG_o', y: 'r8_lELQC1-aW4-PR0hGL-C16AqtUbPmZKFMMzwwhbTw' }
 };
