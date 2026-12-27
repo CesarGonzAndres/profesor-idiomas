@@ -84,6 +84,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       <div id="path" style="font-size:.85rem;opacity:.8;margin:8px 0 2px"></div>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
+      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Las llamadas se guardan solo en el PC del profesor, para mejorar las clases.</div>
       <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
       <div id="advanced" class="hidden">
       <label for="mode">Tipo de práctica</label>
@@ -230,6 +231,20 @@ function levelSpec(level, name) {
     B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
   }[level] + ((LEVEL_EXAMPLE[$('lang').value] || {})[level] ? '\n' + LEVEL_EXAMPLE[$('lang').value][level] : '') || '';
 }
+// ---------- Registro de la llamada (se guarda solo en el PC del profesor) ----------
+const rnd = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+let devId = LS('dev'); if (!devId) { devId = rnd(); setLS('dev', devId); }
+let callId = rnd(), evq = [], lastModel = '', callTurns = 0;
+function logEv(type, data = {}) {
+  evq.push({ type, ...data });
+  if (type === 'turn' || type === 'call_end' || evq.length >= 12) flushLog();
+}
+function flushLog() {
+  if (!evq.length || !engine || engine.provider !== 'service') return;
+  const events = evq.splice(0, 40), base = engine.url.replace(/\/v1\/?$/, '');
+  try { fetch(base + '/log', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: JSON.stringify({ dev: devId, call: callId, events }) }).catch(() => {}); } catch {}
+}
+
 // ---------- Nivel detectado (el elegido es solo el punto de partida) ----------
 const LV = ['A0', 'A1', 'A2', 'B1', 'B2'];
 const detKey = () => 'det_' + $('lang').value;
@@ -251,12 +266,12 @@ function pushHint() {
 }
 const wordCount = t => t.trim().split(/\s+/).filter(Boolean).length;
 const wordsEst = w => w <= 2 ? 0.5 : w <= 5 ? 1.5 : w <= 9 ? 2.5 : w <= 16 ? 3.5 : 4;
-const setLevel = (d, i, msg) => { d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
+const setLevel = (d, i, msg, why = '') => { logEv('level', { from: LV[d.lv], to: LV[i], why }); d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
 // Antes de contestar: si lo que dice es claramente de más nivel, el profesor ya responde al nivel nuevo
 function preAssess(text) {
   const d = detState(), w = wordCount(text);
-  if (w >= 14 && d.lv <= 2) setLevel(d, 3, `📈 Se nota que sabes bastante: hablemos a nivel ${LV[3]}.`);
-  else if (w >= 9 && d.lv <= 1) setLevel(d, 2, `📈 Vas más suelto de lo que pensaba: subimos a ${LV[2]}.`);
+  if (w >= 14 && d.lv <= 2) setLevel(d, 3, `📈 Se nota que sabes bastante: hablemos a nivel ${LV[3]}.`, `frase larga (${w} palabras)`);
+  else if (w >= 9 && d.lv <= 1) setLevel(d, 2, `📈 Vas más suelto de lo que pensaba: subimos a ${LV[2]}.`, `frase de ${w} palabras`);
 }
 function observe(text, r, notUnderstood) {
   const d = detState(), w = wordCount(text);
@@ -266,11 +281,11 @@ function observe(text, r, notUnderstood) {
   sc = Math.max(0, Math.min(4, sc));
   // Evidencia clara hacia arriba: se salta de una vez, aunque sean varios niveles
   d.up = sc >= d.lv + 1 ? (d.up || 0) + 1 : 0;
-  if (!notUnderstood && (sc >= d.lv + 1.5 || d.up >= 2) && d.lv < 4) return setLevel(d, Math.min(4, Math.round(sc - 0.2)), `📈 ¡Vas más suelto! Subimos el nivel a ${LV[Math.min(4, Math.round(sc - 0.2))]}.`);
+  if (!notUnderstood && (sc >= d.lv + 1.5 || d.up >= 2) && d.lv < 4) return setLevel(d, Math.min(4, Math.round(sc - 0.2)), `📈 ¡Vas más suelto! Subimos el nivel a ${LV[Math.min(4, Math.round(sc - 0.2))]}.`, `evidencia clara (puntaje ${sc.toFixed(1)})`);
   d.ema = d.n ? d.ema * 0.7 + sc * 0.3 : sc * 0.5 + d.lv * 0.5; d.n++;
   d.down = sc <= d.lv - 1 ? (d.down || 0) + 1 : 0;
-  if (d.n >= 3 && d.ema >= d.lv + 0.7 && d.lv < 4) return setLevel(d, d.lv + 1, `📈 ¡Vas más suelto! Subimos el nivel a ${LV[d.lv + 1]}.`);
-  if ((d.down >= 2 || (d.n >= 4 && d.ema <= d.lv - 0.8)) && d.lv > 0) return setLevel(d, d.lv - 1, `Vamos un poco más tranquilos (${LV[d.lv - 1]}). Así se aprende mejor.`);
+  if (d.n >= 3 && d.ema >= d.lv + 0.7 && d.lv < 4) return setLevel(d, d.lv + 1, `📈 ¡Vas más suelto! Subimos el nivel a ${LV[d.lv + 1]}.`, `promedio ${d.ema.toFixed(1)} sostenido`);
+  if ((d.down >= 2 || (d.n >= 4 && d.ema <= d.lv - 0.8)) && d.lv > 0) return setLevel(d, d.lv - 1, `Vamos un poco más tranquilos (${LV[d.lv - 1]}). Así se aprende mejor.`, notUnderstood ? 'no entendió' : `respuestas flojas (promedio ${d.ema.toFixed(1)})`);
   saveDet(d); renderStats();
 }
 function renderPath() {
@@ -426,6 +441,7 @@ async function callLLM(system, msgs, maxTokens = 400, json = true) {
     const j = await r.json();
     if (r.status === 401 && provider === 'service') { setLS('session', ''); throw new Error('Tu sesión venció. Toca Colgar y vuelve a iniciar la llamada para entrar con Google.'); }
     if (!r.ok) throw new Error(j.error?.message || r.statusText);
+    lastModel = j.model || '';
     return j.choices?.[0]?.message?.content || '';
   }
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
@@ -577,14 +593,61 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Tiempo de espera tras tu última palabra antes de que el profesor responda (los aprendices hacen pausas largas al pensar)
-const silenceMs = () => ({ A0: 5000, A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[curLevel()] || 3000);
+// ¿Terminó de hablar? La espera depende de cómo suena el final de lo dicho
+const FILL = new Set(['euh', 'heu', 'hum', 'ben', 'bah', 'alors', 'um', 'uh', 'er', 'erm', 'hmm', 'hm', 'mmm', 'mm', 'like', 'well', 'este', 'eh', 'ehm', 'pues', 'bueno', 'ähm', 'äh', 'also', 'nun', 'beh', 'allora', 'cioè', 'tipo', 'então', 'né', '嗯', '呃', 'あの', 'えーと', 'えっと', 'その']);
+const DANG = new Set(('and but because so or that which who to the a an of in on at with if when as for my your i we they is are was were have has will would can could should et mais donc ou que qui de du des la le les un une à au aux dans avec si quand pour je tu il elle nous vous ils y pero porque o el los las con para cuando mi su es son fue ha han est sont ist sind è sono está están und aber weil dass oder der die das ein eine mit wenn ich e ma perché che lo una se quando per mas com um uma 我 因为 但是 和 因此 私は でも から と').split(' '));
+const TAIL2 = /(parce que|you know|i mean|o sea|es que|a ver|c'est[- ]à[- ]dire|sort of|kind of|en fait|por eso|quiero decir)$/i;
+function endingKind(t) {
+  const x = t.trim().toLowerCase().replace(/[.!?¿¡]+$/, m => m);
+  if (/(\.\.\.|…|,|-)\s*$/.test(x)) return 'fill';
+  if (/[.!?]$/.test(x)) return 'sure';
+  const y = x.replace(/[,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (TAIL2.test(y)) return 'fill';
+  const last = y.split(' ').pop();
+  if (FILL.has(last) || /[嗯呃]$/.test(y)) return 'fill';
+  if (DANG.has(last) || /[的和但]$/.test(y)) return 'dang';
+  return y.split(' ').length >= 4 ? 'done' : 'short';
+}
+const baseWait = () => ({ A0: 5000, A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[curLevel()] || 3000);
+function silenceMs(text = '') {
+  const b = baseWait(), k = endingKind(text);
+  if (k === 'fill') return Math.min(9000, b * 1.8 + 1500);
+  if (k === 'dang') return Math.min(7500, b * 1.5 + 1000);
+  if (k === 'sure') return Math.max(1800, Math.round(b * 0.75));
+  if (k === 'done') return Math.max(2200, Math.round(b * 0.9));
+  return b;
+}
+// Actividad del micrófono (solo en ordenador: en el móvil abrir un segundo micrófono puede cortar el reconocimiento)
+let lastVoiceAt = 0, micMeter = null;
+function startMeter(stream) {
+  stopMeter();
+  if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !(window.AudioContext || window.webkitAudioContext)) { stream.getTracks().forEach(t => t.stop()); return; }
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser(); an.fftSize = 1024;
+    ac.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize); let floor = 0.01;
+    const iv = setInterval(() => { an.getByteTimeDomainData(buf); let sum = 0; for (const v of buf) { const x = (v - 128) / 128; sum += x * x; } const rms = Math.sqrt(sum / buf.length); floor = Math.min(floor * 1.002 + 0.00001, rms + 0.0001, 0.05); if (rms > floor * 2.5 + 0.015) lastVoiceAt = Date.now(); }, 90);
+    micMeter = { stream, ac, iv };
+  } catch { stream.getTracks().forEach(t => t.stop()); }
+}
+function stopMeter() { if (!micMeter) return; clearInterval(micMeter.iv); try { micMeter.stream.getTracks().forEach(t => t.stop()); micMeter.ac.close(); } catch {} micMeter = null; }
 function clearPending() { clearTimeout(sendTimer); sendTimer = null; pending = ''; }
+let sentBy = 'timer', waitUsed = 0, lastSend = { by: '', wait: 0 }, teacherDoneAt = 0;
 function flushPending() {
   clearTimeout(sendTimer); sendTimer = null;
   const t = pending.trim(); pending = '';
+  lastSend = { by: sentBy, wait: sentBy === 'timer' ? waitUsed : 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; sentBy = 'timer';
   if (t && inCall && !busy) handleUser(t);
 }
-const armSend = () => { clearTimeout(sendTimer); sendTimer = setTimeout(flushPending, silenceMs()); };
+const armSend = () => {
+  clearTimeout(sendTimer);
+  waitUsed = silenceMs(pending); let extra = 0;
+  const fire = () => {
+    if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 4000) { extra += 700; waitUsed += 700; sendTimer = setTimeout(fire, 700); return; }   // aún se oye tu voz
+    flushPending();
+  };
+  sendTimer = setTimeout(fire, waitUsed);
+};
 
 function listen() {
   if (!inCall || muted || busy || document.hidden) return;
@@ -635,11 +698,14 @@ async function handleUser(text, shown) {
   try { rec && rec.abort(); } catch {}
   addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
+  const t0 = Date.now(), ls = lastSend, lvBefore = curLevel(); lastSend = { by: '', wait: 0, gap: 0 };
   try {
     const artificial = /^\(El alumno acaba/.test(text) || /^(Habla más despacio|¿Puedes repetirlo|No entendí)/.test(text);
     if (!artificial) preAssess(text);
     const nu = NOT_UNDERSTOOD.test(text), ex = nu && await explainLast(text), r = ex || await askLLM(text);
     if (!artificial) observe(text, r, !!ex);
+    callTurns++;
+    logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
     const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', r.fr, r.es);
     addVocab(r.nw);
@@ -650,10 +716,11 @@ async function handleUser(text, shown) {
     if (r.ex && r.exPos === 'after') await sayEs(r.ex);
     slowMode = sv;
   } catch (e) {
+    logEv('error', { msg: e.message });
     addMsg('t', '⚠️ ' + e.message);
     history.pop();
   }
-  busy = false;
+  busy = false; teacherDoneAt = Date.now(); lastVoiceAt = 0;
   if (inCall) { setState('idle', ''); listen(); }
 }
 
@@ -735,6 +802,11 @@ function say(frText, esText) { addMsg('t', frText, esText); }
 
 let currentItem = null;
 async function teachItem(it, quiz) {
+  const t0 = Date.now(), res = await teachItem0(it, quiz);
+  logEv('lesson_item', { t: it.t, quiz, res, ms: Date.now() - t0 });
+  return res;
+}
+async function teachItem0(it, quiz) {
   currentItem = it; let silentTries = 0;
   for (let round = 0; round < 3; round++) {
     alive();
@@ -797,7 +869,7 @@ async function runLesson() {
   } catch (e) {
     lessonActive = false; busy = false; $('cSkip').classList.add('hidden');
     if (e.message === 'lesson-adv' && inCall) {   // habló con soltura en plena lección: pasamos a conversar
-      const d = detState(); setLevel(d, Math.max(d.lv, wordCount(e.text) >= 14 ? 3 : 2));
+      const d = detState(); setLevel(d, Math.max(d.lv, wordCount(e.text) >= 14 ? 3 : 2), '', 'habló con soltura en plena lección');
       const m = [...$('log').querySelectorAll('.msg.u')].pop(); if (m) m.remove();
       addMsg('t', '📈 Se nota que ya sabes bastante: dejamos las lecciones y conversamos.');
       await sayEs('Se nota que ya sabes bastante. Dejemos las lecciones y conversemos de lo que quieras.');
@@ -851,9 +923,11 @@ async function startCall() {
   FIELDS.forEach(saveField);
   // Pedir permiso de micrófono dentro del gesto del usuario
   if (navigator.mediaDevices?.getUserMedia) {
-    try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
+    try { startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
     catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
   }
+  callId = rnd(); callTurns = 0; teacherDoneAt = 0;
+  logEv('call_start', { lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) });
   history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
   $('log').innerHTML = '';
@@ -869,7 +943,8 @@ async function startCall() {
 }
 
 function hangUp() {
-  if (inCall) { markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
+  if (inCall) { logEv('call_end', { minutes: (Date.now() - startedAt) / 60000, turns: callTurns, lvl: curLevel() }); markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
+  stopMeter();
   inCall = false; busy = false; lessonActive = false; releaseWake();
   try { rec && rec.abort(); } catch {}
   if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -893,10 +968,11 @@ $('test').onclick = async () => {
 };
 $('orb').onclick = () => {
   if (!inCall || busy || muted) return;
+  sentBy = 'orb'; logEv('orb');
   if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
 };
-const lessonKey = cmd => { lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
-const quick = (text, shown) => { if (inCall && !busy) handleUser(text, shown); };
+const lessonKey = cmd => { logEv('chip', { name: 'lección:' + cmd }); lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
+const quick = (text, shown) => { if (inCall && !busy) { lastSend = { by: 'chip', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; logEv('chip', { name: shown || text }); handleUser(text, shown); } };
 $('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí', '🤔 No entendí');
 $('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey('repeat'); quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
 $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
@@ -915,7 +991,7 @@ function sendTyped() {
   clearPending();
   $('typed').value = '';
   if (speechSynthesis) speechSynthesis.cancel();
-  lastConf = 1; handleUser(t);
+  lastConf = 1; lastSend = { by: 'typed', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; handleUser(t);
 }
 $('send').onclick = sendTyped;
 $('typed').onkeydown = e => { if (e.key === 'Enter') sendTyped(); };

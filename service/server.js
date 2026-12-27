@@ -23,7 +23,7 @@ const cfg = Object.assign({
   port: 8787, allowedOrigin: 'https://cesargonzandres.github.io',
   ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
-  opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
+  opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, logKeepDays: 90, logMaxMB: 200,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
 }, readJSON('config.json', {}));
 const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
@@ -148,6 +148,33 @@ async function chat(clean, preferOpencode) {
   return { status: 503, text: JSON.stringify({ error: { message: 'El profesor no está disponible ahora mismo (el modelo del PC no responde).' } }), engine: 'none' };
 }
 
+// ---------- Registro de llamadas (solo en este PC; no hay ninguna ruta que lo devuelva) ----------
+const LOGDIR = path.join(DIR, 'logs');
+const cut = v => typeof v === 'string' ? v.slice(0, 1500) : (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : (typeof v === 'boolean' ? v : undefined));
+function writeLog(b, ip) {
+  if (!cfg.logConversations || !b || !Array.isArray(b.events)) return;
+  const id = v => /^[a-z0-9]{6,32}$/.test(String(v)) ? String(v) : 'x';
+  const dev = id(b.dev), call = id(b.call), ipH = crypto.createHash('sha256').update(ip + '|' + dev).digest('hex').slice(0, 8);
+  const day = new Date().toISOString().slice(0, 10), file = path.join(LOGDIR, day + '.jsonl');
+  try { fs.mkdirSync(LOGDIR, { recursive: true }); if (fs.existsSync(file) && fs.statSync(file).size > 20 * 1024 * 1024) return; } catch { return; }
+  const lines = b.events.slice(0, 40).map(e => {
+    const o = { ts: new Date().toISOString(), dev, call, ipH };
+    for (const [k, v] of Object.entries(e || {})) { if (/^[a-z_]{1,30}$/.test(k)) { const c = cut(v); if (c !== undefined) o[k] = c; } }
+    return JSON.stringify(o);
+  });
+  try { fs.appendFileSync(file, lines.join('\n') + '\n'); } catch (e) { log('No pude guardar el registro:', e.message); }
+}
+function pruneLogs() {
+  try {
+    const files = fs.readdirSync(LOGDIR).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort();
+    const old = new Date(Date.now() - cfg.logKeepDays * 864e5).toISOString().slice(0, 10);
+    for (const f of files) if (f.slice(0, 10) < old) fs.unlinkSync(path.join(LOGDIR, f));
+    let left = fs.readdirSync(LOGDIR).filter(f => f.endsWith('.jsonl')).sort(), total = left.reduce((a, f) => a + fs.statSync(path.join(LOGDIR, f)).size, 0);
+    while (left.length > 1 && total > cfg.logMaxMB * 1024 * 1024) { const f = left.shift(); total -= fs.statSync(path.join(LOGDIR, f)).size; fs.unlinkSync(path.join(LOGDIR, f)); }
+  } catch {}
+}
+pruneLogs(); setInterval(pruneLogs, 6 * 3600 * 1000).unref();
+
 // ---------- Servidor HTTP ----------
 const PORT = Number(process.env.PORT || cfg.port);
 const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
@@ -182,6 +209,13 @@ const server = http.createServer(async (req, res) => {
       try { const local = req.headers['x-prefer-engine'] === 'opencode';
         const r = await chat(clean, local); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
+    }
+    if (req.method === 'POST' && url === '/log') {
+      if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
+      if (limited('log:' + ip, 90)) return send(429, { error: { message: 'Demasiado rápido' } });
+      let b; try { b = JSON.parse(await readBody(req, 30000)); } catch { return send(400, { error: { message: 'Petición no válida' } }); }
+      writeLog(b, ip);
+      return send(200, { ok: true });
     }
     send(404, { error: { message: 'No existe' } });
   } catch (e) { log('Error:', e.message); if (!res.headersSent) send(500, { error: { message: 'Error interno' } }); }
