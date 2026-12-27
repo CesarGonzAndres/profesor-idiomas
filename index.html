@@ -81,6 +81,7 @@ small{color:var(--mute);display:block;margin-top:8px}
         <option value="B1">B1 · Intermedio</option>
         <option value="B2">B2 · Intermedio alto</option>
       </select>
+      <div id="path" style="font-size:.85rem;opacity:.8;margin:8px 0 2px"></div>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
       <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
@@ -160,7 +161,7 @@ function progress() { try { return JSON.parse(LS(pkey())) || {}; } catch { retur
 function saveProgress(p) { setLS(pkey(), JSON.stringify(p)); }
 function renderStats() {
   const p = progress();
-  $('stats').textContent = `Día ${p.day || 1} de 30 · ${Math.round((p.minutes || 0))} min practicados · racha ${p.streak || 0}`;
+  $('stats').textContent = `Día ${p.day || 1} de 30 · ${Math.round((p.minutes || 0))} min practicados · racha ${p.streak || 0} · nivel ${curLevel()}`;
 }
 function markSession(minutes) {
   const p = progress();
@@ -189,7 +190,7 @@ function loadProviderFields() {
 }
 function saveField(f) { setLS(fk(f), $(f).value.trim()); }
 FIELDS.forEach(f => $(f).addEventListener('input', () => saveField(f)));
-['lang', 'level', 'mode', 'provider'].forEach(f => $(f).addEventListener('change', () => setLS(f, $(f).value)));
+['lang', 'level', 'mode', 'provider'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
 if (navigator.storage?.persist) navigator.storage.persist();
 
 function loadSettings() {
@@ -229,9 +230,54 @@ function levelSpec(level, name) {
     B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
   }[level] + ((LEVEL_EXAMPLE[$('lang').value] || {})[level] ? '\n' + LEVEL_EXAMPLE[$('lang').value][level] : '') || '';
 }
+// ---------- Nivel detectado (el elegido es solo el punto de partida) ----------
+const LV = ['A0', 'A1', 'A2', 'B1', 'B2'];
+const detKey = () => 'det_' + $('lang').value;
+function detState() {
+  const chosen = $('level').value; let d = null;
+  try { d = JSON.parse(LS(detKey()) || 'null'); } catch {}
+  if (!d || d.from !== chosen) { const i = Math.max(0, LV.indexOf(chosen)); d = { from: chosen, lv: i, ema: i, n: 0 }; }
+  return d;
+}
+const saveDet = d => setLS(detKey(), JSON.stringify(d));
+const curLevel = () => LV[detState().lv];
+let lastConf = 1;
+function pushHint() {
+  const d = detState(), gap = d.ema - d.lv;
+  let t = 'Estás evaluando su nivel real mientras conversan, sin decírselo ni hacer un examen: observa su vocabulario, sus errores, su soltura y cuánto español usa.';
+  if (d.n >= 2 && gap > 0.35) t += ' Va más suelto que su nivel: exígele un poco más (una estructura nueva, preguntas que pidan una frase larga y razonada); casi sin español.';
+  else if (d.n >= 2 && gap < -0.35) t += ' Le cuesta: simplifica, dale el arranque de la frase y apóyate con una pista breve en español en "es".';
+  return t;
+}
+function observe(text, r, notUnderstood) {
+  const d = detState(), w = text.trim().split(/\s+/).filter(Boolean).length;
+  if (w < 2 && !notUnderstood) return;
+  const wEst = w <= 2 ? 0.5 : w <= 5 ? 1.5 : w <= 9 ? 2.5 : w <= 16 ? 3.5 : 4;
+  let sc = notUnderstood ? Math.max(0, d.lv - 1) : (r.nv == null ? wEst : 0.35 * wEst + 0.65 * r.nv);
+  if (!notUnderstood) { if (r.ex) sc -= 0.3; if (lastConf < 0.6) sc -= 0.3; }
+  sc = Math.max(0, Math.min(4, sc));
+  d.ema = d.n ? d.ema * 0.7 + sc * 0.3 : sc * 0.5 + d.lv * 0.5; d.n++;
+  let msg = '';
+  if (d.n >= 4 && d.ema >= d.lv + 0.8 && d.lv < 4) { d.lv++; d.n = 0; d.ema = d.lv; msg = `📈 ¡Vas más suelto! Subimos el nivel a ${LV[d.lv]}.`; }
+  else if (d.n >= 4 && d.ema <= d.lv - 0.8 && d.lv > 0) { d.lv--; d.n = 0; d.ema = d.lv; msg = `Vamos a ir un poco más tranquilos (${LV[d.lv]}). Así se aprende mejor.`; }
+  saveDet(d);
+  if (msg) addMsg('t', msg);
+  renderStats();
+}
+function renderPath() {
+  const el = $('path'); if (!el) return;
+  const lang = $('lang').value, d = detState(), cur = CURRICULUM[lang];
+  if (cur && d.lv === 0) {
+    const done = Math.min(a0Done(), cur.length);
+    el.textContent = `Tu camino desde cero: ${'●'.repeat(done)}${'○'.repeat(cur.length - done)} · lección ${Math.min(done + 1, cur.length)} de ${cur.length}: ${cur[Math.min(done, cur.length - 1)].topic}`;
+  } else {
+    el.textContent = `Nivel actual: ${LV[d.lv]} ${LV.map((l, i) => i === d.lv ? '●' : '○').join('')}` + (d.from !== LV[d.lv] ? ` · empezaste en ${d.from}` : '') + ' · el profesor lo ajusta mientras hablas';
+  }
+}
+
 let learnedNow = [];
 function systemPrompt() {
-  const level = $('level').value, mode = $('mode').value, day = progress().day || 1;
+  const level = curLevel(), mode = $('mode').value, day = progress().day || 1;
   const lg = L();
   const modeText = {
     plan: level === 'A0' ? `Plan desde cero: avanza muy despacio, de saludo en saludo; recuerda que cada turno enseña UNA sola expresión nueva.` : `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`,
@@ -245,7 +291,8 @@ PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humo
 
 MÉTODO:
 - Respeta ESTRICTAMENTE el nivel del alumno, un poco por encima como mucho. Si no entiende, baja el nivel.
-${levelSpec(level, lg.name)}${learnedNow.length ? `\nFrases que el alumno acaba de aprender (en este diálogo SOLO puedes usar estas, y haz preguntas que se contesten con ellas): ${learnedNow.join(' | ')}` : ''}
+${levelSpec(level, lg.name)}
+- ${pushHint()}${learnedNow.length ? `\nFrases que el alumno acaba de aprender (en este diálogo SOLO puedes usar estas, y haz preguntas que se contesten con ellas): ${learnedNow.join(' | ')}` : ''}
 - El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.
 - Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
 
@@ -254,9 +301,10 @@ CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el má
 CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunta en español o responde algo que no tiene sentido): NO repitas lo mismo. 1) Explícalo en español con otras palabras y un ejemplo breve ("ex", "ex_pos":"before"). 2) Di la frase en ${lg.name} más simple y corta. 3) Pregunta algo muy fácil. Si pide una traducción, dásela en "ex".
 
 SALIDA: responde SIEMPRE solo con JSON válido, sin markdown:
-{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español (se pronuncia con voz en español), vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"]}
+{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español (se pronuncia con voz en español), vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"],"nv":número}
+"nv" evalúa SOLO lo último que dijo el alumno (nunca se lo digas): 0 = palabras sueltas o español, 1 = frases muy básicas con errores, 2 = frases simples correctas, 3 = frases enlazadas con pocos errores, 4 = fluido y variado.
 Ejemplo de formato (en francés; tú usas ${lg.name}), alumno A2 que dijo "je veux un café":
-{"fr":"Ah, un café ! Moi, j'en prends toujours le matin. Tu peux dire : je voudrais un café, s'il vous plaît. Tu me le dis ?","es":"je voudrais = quisiera (más amable que je veux)","ex":"","ex_pos":"after","new":["je voudrais = quisiera"]}`;
+{"fr":"Ah, un café ! Moi, j'en prends toujours le matin. Tu peux dire : je voudrais un café, s'il vous plaît. Tu me le dis ?","es":"je voudrais = quisiera (más amable que je veux)","ex":"","ex_pos":"after","new":["je voudrais = quisiera"],"nv":2}`;
 }
 
 // ---------- LLM ----------
@@ -422,7 +470,7 @@ async function askLLM(userText) {
   const sys = parts.join('\n\n');
   let raw = await callLLM(sys, history), rep = parseReply(raw);
   // Los modelos pequeños se alargan: si se pasa del tope del nivel, se le pide reescribir más corto (una sola vez)
-  const lvl = $('level').value, words = rep.fr.trim().split(/\s+/).length;
+  const lvl = curLevel(), words = rep.fr.trim().split(/\s+/).length;
   if ((MAXW[lvl] && words > MAXW[lvl]) || (MINW[lvl] && words < MINW[lvl] && userText.trim().split(/\s+/).length > 5)) {
     const tooLong = words > (MAXW[lvl] || 999);
     try {
@@ -440,14 +488,14 @@ function parseReply(raw) {
     try {
       const o = JSON.parse(m[0]);
       const nw = Array.isArray(o.new) ? o.new : (o.new ? [o.new] : []);
-      return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', nw: nw.map(String).filter(Boolean) };
+      return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', nw: nw.map(String).filter(Boolean), nv: Number.isFinite(Number(o.nv)) && o.nv !== '' && o.nv != null ? Math.max(0, Math.min(4, Number(o.nv))) : null };
     } catch {}
   }
   // JSON roto: se rescatan los campos con expresiones regulares
   const grab = k => { const m = new RegExp('"?' + k + '"?\\s*:\\s*"?([\\s\\S]*?)"?\\s*(?:,\\s*"?(?:fr|es|ex|ex_pos|new)"?\\s*:|\\}|$)').exec(raw); return m ? m[1].trim() : ''; };
   const fr = grab('fr');
-  if (fr) return { fr, es: grab('es'), ex: grab('ex'), exPos: grab('ex_pos') === 'after' ? 'after' : 'before', nw: [] };
-  return { fr: raw.replace(/[{}"]/g, ''), es: '', ex: '', exPos: 'before', nw: [] };
+  if (fr) return { fr, es: grab('es'), ex: grab('ex'), exPos: grab('ex_pos') === 'after' ? 'after' : 'before', nw: [], nv: null };
+  return { fr: raw.replace(/[{}"]/g, ''), es: '', ex: '', exPos: 'before', nw: [], nv: null };
 }
 
 // ---------- Voz ----------
@@ -489,7 +537,7 @@ function speak(text, code) {
     u.lang = code;
     const v = voiceFor(code); if (v) u.voice = v;
     const isEs = code.startsWith('es');
-    u.rate = (slowMode ? 0.7 : $('level').value === 'A1' ? 0.85 : 0.95) * (isEs ? 1.05 : 1);
+    u.rate = (slowMode ? 0.7 : curLevel() === 'A1' ? 0.85 : 0.95) * (isEs ? 1.05 : 1);
     u.onend = u.onerror = () => setTimeout(res, 150);
     speechSynthesis.speak(u);
   });
@@ -510,7 +558,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Tiempo de espera tras tu última palabra antes de que el profesor responda (los aprendices hacen pausas largas al pensar)
-const silenceMs = () => ({ A0: 5000, A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[$('level').value] || 3000);
+const silenceMs = () => ({ A0: 5000, A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[curLevel()] || 3000);
 function clearPending() { clearTimeout(sendTimer); sendTimer = null; pending = ''; }
 function flushPending() {
   clearTimeout(sendTimer); sendTimer = null;
@@ -534,6 +582,7 @@ function listen() {
     let t = '';
     for (const r of e.results) t += r[0].transcript;
     heard = t;
+    const fin = [...e.results].filter(r => r.isFinal && r[0].confidence > 0); if (fin.length) lastConf = fin.reduce((a, r) => a + r[0].confidence, 0) / fin.length;
     $('status').textContent = '« ' + (pending + ' ' + t).trim() + ' »' + hint;
   };
   rec.onerror = e => {
@@ -568,7 +617,8 @@ async function handleUser(text, shown) {
   addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
   try {
-    const r = (NOT_UNDERSTOOD.test(text) && await explainLast(text)) || await askLLM(text);
+    const nu = NOT_UNDERSTOOD.test(text), ex = nu && await explainLast(text), r = ex || await askLLM(text);
+    if (!/^\(El alumno acaba/.test(text) && !/^(Habla más despacio|¿Puedes repetirlo|No entendí)/.test(text)) observe(text, r, !!ex);
     const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', r.fr, r.es);
     addVocab(r.nw);
@@ -626,7 +676,7 @@ const SCENES = {
   ]
 };
 const a0Done = () => Number(LS('a0_' + $('lang').value) || 0);
-const lessonAvailable = () => $('level').value === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
+const lessonAvailable = () => curLevel() === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
 
 const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 function lev(a, b) {
@@ -720,6 +770,7 @@ async function runLesson() {
     LS('a0_' + $('lang').value) === null && setLS('a0_' + $('lang').value, '0');
     setLS('a0_' + $('lang').value, String(idx + 1));
     addMsg('t', `🎉 Lección ${idx + 1} completada`);
+    if (idx + 1 >= CURRICULUM[$('lang').value].length) { const d = detState(); d.lv = 1; d.ema = 1; d.n = 0; saveDet(d); renderStats(); addMsg('t', '🎓 ¡Terminaste el camino desde cero! En la próxima llamada conversamos de verdad (nivel A1) y voy ajustando la dificultad según cómo te vaya.'); }
     await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora las usamos en una mini conversación.`);
   } catch (e) { if (e.message !== 'lesson-stop') { addMsg('t', '⚠️ ' + e.message); } lessonActive = false; busy = false; $('cSkip').classList.add('hidden'); return; }
   try {
@@ -791,6 +842,7 @@ function hangUp() {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   $('call').classList.add('hidden');
   $('setup').classList.remove('hidden');
+  renderPath(); renderStats();
 }
 
 $('test').onclick = async () => {
@@ -830,13 +882,13 @@ function sendTyped() {
   clearPending();
   $('typed').value = '';
   if (speechSynthesis) speechSynthesis.cancel();
-  handleUser(t);
+  lastConf = 1; handleUser(t);
 }
 $('send').onclick = sendTyped;
 $('typed').onkeydown = e => { if (e.key === 'Enter') sendTyped(); };
 
 loadSettings();
-renderStats();
+renderStats(); renderPath();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
