@@ -45,6 +45,12 @@ small{color:var(--mute);display:block;margin-top:8px}
 .controls .icon{flex:0 0 auto}
 .controls input{flex:1}
 .hang{background:var(--bad);border-radius:14px;padding:12px;width:100%;margin-top:10px;font-weight:700}
+.chips{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.chip{background:var(--card);border-radius:999px;padding:8px 14px;font-size:.9rem}
+.chip:active{background:#2c4a85}
+#vocab{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;max-height:74px;overflow-y:auto}
+#vocab span{background:#2c4a85;border-radius:8px;padding:3px 9px;font-size:.82rem}
+.orb{cursor:pointer}
 .err{color:var(--bad);font-size:.9rem;margin-top:8px}
 </style>
 </head>
@@ -106,9 +112,15 @@ small{color:var(--mute);display:block;margin-top:8px}
 
   <section id="call" class="hidden">
     <div id="log" aria-live="polite"></div>
+    <div id="vocab" class="hidden" aria-label="Palabras nuevas"></div>
     <div class="stage">
       <div class="orb" id="orb">🎙️</div>
       <div id="status"></div>
+    </div>
+    <div class="chips">
+      <button class="chip" id="cNo">🤔 No entendí</button>
+      <button class="chip" id="cSlow">🐢 Más despacio</button>
+      <button class="chip" id="cRep">🔁 Repite</button>
     </div>
     <div class="controls">
       <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
@@ -195,30 +207,45 @@ $('provider').onchange = () => { loadProviderFields(); syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
 
 // ---------- Prompt de la profesora ----------
+const DAY_TOPICS = ['Saludar y presentarse', 'Países, nacionalidades y profesiones', 'Números, edad y datos personales', 'La familia', 'Pedir en un café o restaurante', 'Comida y gustos', 'Repaso y juego de rol libre', 'La hora y los días', 'Rutina diaria', 'La casa y los lugares', 'Direcciones y transporte', 'Comprar en una tienda', 'Ropa y colores', 'Repaso y juego de rol', 'El clima y las estaciones', 'Hablar del pasado reciente', 'Planes de fin de semana', 'Hotel y viajes', 'Aeropuerto y estación', 'El cuerpo y la salud (ir al médico)', 'Repaso y juego de rol', 'Trabajo y estudios', 'Pasatiempos', 'Dar opiniones y justificarlas', 'Invitar y quedar con alguien', 'Hablar por teléfono', 'Contar una anécdota', 'Resolver un problema (queja, devolución)', 'Mini entrevista de presentación', 'Gran repaso: conversación libre'];
+const L1_RULE = {
+  A1: 'Da instrucciones y explicaciones en español, muy breves; el resto de la conversación en el idioma meta.',
+  A2: 'Usa español solo para explicar algo difícil o cuando el alumno se atasque.',
+  B1: 'Casi todo en el idioma meta; español solo para aclarar.',
+  B2: 'Prácticamente todo en el idioma meta.'
+};
 function systemPrompt() {
   const level = $('level').value, mode = $('mode').value, day = progress().day || 1;
-  const modeText = {
-    plan: `Estás en el DÍA ${day} de un plan de 30 días. Diseña la sesión de hoy (30 min): 1) saludo y repaso breve del día anterior, 2) enseña 5 palabras o expresiones nuevas del tema del día, usándolas en frases cortas, 3) haz que el alumno las use en una conversación real contigo, 4) cierra con un mini resumen de lo aprendido. Avanza el tema gradualmente según el día y el nivel.`,
-    free: `Conversación libre sobre temas cotidianos que elija el alumno; si no sabe, propón uno.`,
-    role: `Juega una situación real (café, hotel, aeropuerto, entrevista de trabajo, tienda, médico…). Propón una y haz de personaje; sal del personaje solo para corregir.`
-  }[mode];
   const lg = L();
-  return `Eres ${lg.teacher}, profesor/a de ${lg.name} cálido/a, paciente y motivador/a. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking de ${lg.name}. ${lg.extra} ${modeText}
+  const modeText = {
+    plan: `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`,
+    free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
+    role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
+  }[mode];
+  return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking. ${lg.extra}
+${modeText}
 
-Reglas:
-- Habla en ${lg.name} adaptado al nivel ${level} (A1: frases de 4-8 palabras, vocabulario básico, habla despacio; B1+: más natural). Turnos CORTOS: 1 a 3 frases, porque esto es una llamada.
-- Termina casi siempre con UNA pregunta o tarea sencilla para que el alumno hable.
-- Si el alumno comete un error, reformula la frase correcta de forma natural dentro de tu respuesta y explica brevemente el error en español en el campo "es". No corrijas todos los errores a la vez: solo el más importante.
-- El texto del alumno viene de reconocimiento de voz: ignora la puntuación y errores de transcripción obvios.
-- Si el alumno parece perdido o habla en español, ayúdalo con una pista en español y repite la frase en ${lg.name} más simple.
-- Anima con naturalidad, sin exagerar. No uses emojis ni listas, porque tu texto se lee en voz alta.
-- Responde SIEMPRE solo con JSON válido, sin markdown: {"fr":"lo que dices en ${lg.name} (se pronuncia en voz alta)","es":"nota breve en español: traducción de apoyo o corrección (puede ser cadena vacía)"}`;
+PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
+
+MÉTODO:
+- Habla en ${lg.name} a un nivel apenas por encima del alumno (A1: frases de 3-7 palabras y vocabulario muy frecuente). Si no entiende, baja el nivel. ${L1_RULE[level] || L1_RULE.B1}
+- El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.
+- Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
+
+CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el más importante o el que se repite). Normalmente con una reformulación natural: repite bien lo que dijo, integrado en tu respuesta, sin parar la charla. Si repite el mismo error o te pide una explicación, explícalo en español en 1-2 frases con un ejemplo (campo "ex") y pídele que lo diga bien. El texto del alumno viene de reconocimiento de voz: ignora puntuación y errores de transcripción evidentes; si la frase parece cortada, invítalo a seguir en vez de contestar.
+
+CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunta en español o responde algo que no tiene sentido): NO repitas lo mismo. 1) Explícalo en español con otras palabras y un ejemplo breve ("ex", "ex_pos":"before"). 2) Di la frase en ${lg.name} más simple y corta. 3) Pregunta algo muy fácil. Si pide una traducción, dásela en "ex".
+
+SALIDA: responde SIEMPRE solo con JSON válido, sin markdown:
+{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español (se pronuncia con voz en español), vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"]}
+Ejemplo de formato (en francés; tú usas ${lg.name}), alumno A2 que dijo "je veux un café":
+{"fr":"Ah, un café ! Moi, j'en prends toujours le matin. Tu peux dire : je voudrais un café, s'il vous plaît. Tu me le dis ?","es":"je voudrais = quisiera (más amable que je veux)","ex":"","ex_pos":"after","new":["je voudrais = quisiera"]}`;
 }
 
 // ---------- LLM ----------
 let history = [];
-const KEEP = 8;        // mensajes recientes que se envían completos
-const MAX_HIST = 16;   // al pasar de esto, se resume lo antiguo
+const KEEP = 6;        // mensajes recientes que se envían completos
+const MAX_HIST = 12;   // al pasar de esto, se resume lo antiguo
 let sessionSummary = '', summarizing = null;
 
 // ---------- Elección automática del motor ----------
@@ -381,20 +408,29 @@ async function askLLM(userText) {
 }
 function parseReply(raw) {
   const m = raw.match(/\{[\s\S]*\}/);
-  if (m) { try { const o = JSON.parse(m[0]); return { fr: String(o.fr || ''), es: String(o.es || '') }; } catch {} }
-  return { fr: raw.replace(/[{}"]/g, ''), es: '' };
+  if (m) {
+    try {
+      const o = JSON.parse(m[0]);
+      const nw = Array.isArray(o.new) ? o.new : (o.new ? [o.new] : []);
+      return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', nw: nw.map(String).filter(Boolean) };
+    } catch {}
+  }
+  return { fr: raw.replace(/[{}"]/g, ''), es: '', ex: '', exPos: 'before', nw: [] };
 }
 
 // ---------- Voz ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, inCall = false, muted = false, busy = false, startedAt = 0, frVoice = null;
+let rec = null, inCall = false, muted = false, busy = false, startedAt = 0;
+let pending = '', sendTimer = null, sendNow = false, slowMode = false;
 
-function pickVoice() {
-  const vs = speechSynthesis.getVoices();
-  const code = L().tts, base = code.slice(0, 2).toLowerCase();
-  frVoice = vs.find(v => v.lang.replace('_', '-') === code && /google|natural|online/i.test(v.name)) || vs.find(v => v.lang.replace('_', '-') === code) || vs.find(v => v.lang.toLowerCase().startsWith(base)) || null;
+function voiceFor(code) {
+  if (!('speechSynthesis' in window)) return null;
+  const vs = speechSynthesis.getVoices(), base = code.slice(0, 2).toLowerCase();
+  const same = v => v.lang.replace('_', '-') === code;
+  return vs.find(v => same(v) && /google|natural|online|neural/i.test(v.name)) || vs.find(same) || vs.find(v => v.lang.toLowerCase().startsWith(base) && /google|natural|online|neural/i.test(v.name)) || vs.find(v => v.lang.toLowerCase().startsWith(base)) || null;
 }
-if ('speechSynthesis' in window) { speechSynthesis.onvoiceschanged = pickVoice; pickVoice(); }
+function pickVoice() { /* las voces se eligen al hablar */ }
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 
 function setState(s, text) {
   const o = $('orb');
@@ -411,18 +447,22 @@ function addMsg(cls, text, es) {
   while ($('log').children.length > 60) $('log').firstChild.remove();
   $('log').scrollTop = $('log').scrollHeight;
 }
-function speak(text) {
+function speak(text, code) {
   return new Promise(res => {
     if (!('speechSynthesis' in window) || !text) return res();
+    code = code || L().tts;
+    const clean = text.replace(/[*_#`]/g, '').trim();
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = L().tts;
-    if (frVoice) u.voice = frVoice;
-    u.rate = $('level').value === 'A1' ? 0.85 : 0.95;
-    u.onend = u.onerror = () => res();
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = code;
+    const v = voiceFor(code); if (v) u.voice = v;
+    const isEs = code.startsWith('es');
+    u.rate = (slowMode ? 0.7 : $('level').value === 'A1' ? 0.85 : 0.95) * (isEs ? 1.05 : 1);
+    u.onend = u.onerror = () => setTimeout(res, 150);
     speechSynthesis.speak(u);
   });
 }
+const sayEs = text => speak(text, 'es-US');
 
 // Pantalla encendida y pausa limpia si la app pasa a segundo plano (Android)
 let wake = null;
@@ -437,21 +477,32 @@ document.addEventListener('visibilitychange', () => {
   } else { keepAwake(); if (!busy) listen(); }
 });
 
+// Tiempo de espera tras tu última palabra antes de que el profesor responda (los aprendices hacen pausas largas al pensar)
+const silenceMs = () => ({ A1: 4000, A2: 3500, B1: 3000, B2: 2500 }[$('level').value] || 3000);
+function clearPending() { clearTimeout(sendTimer); sendTimer = null; pending = ''; }
+function flushPending() {
+  clearTimeout(sendTimer); sendTimer = null;
+  const t = pending.trim(); pending = '';
+  if (t && inCall && !busy) handleUser(t);
+}
+const armSend = () => { clearTimeout(sendTimer); sendTimer = setTimeout(flushPending, silenceMs()); };
+
 function listen() {
   if (!inCall || muted || busy || document.hidden) return;
   if (!SR) { setState('idle', 'Tu navegador no soporta reconocimiento de voz: escribe abajo.'); return; }
-  rec = new SR();
+  const me = rec = new SR();
   rec.lang = L().tts;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
-  let finalText = '', gotResult = false;
-  rec.onstart = () => setState('listening', 'Te escucho… habla en ' + L().name);
+  let heard = '';
+  const hint = ' · toca el círculo para enviar ya';
+  rec.onstart = () => setState('listening', pending ? '« ' + pending + ' »' + hint : 'Te escucho… habla en ' + L().name + ', sin prisa');
   rec.onresult = e => {
+    clearTimeout(sendTimer); sendTimer = null;   // sigues hablando: no te interrumpo
     let t = '';
-    for (const r of e.results) { t += r[0].transcript; if (r.isFinal) finalText = t; }
-    gotResult = true;
-    $('status').textContent = '« ' + t + ' »';
-    if (e.results[e.results.length - 1].isFinal) finalText = t;
+    for (const r of e.results) t += r[0].transcript;
+    heard = t;
+    $('status').textContent = '« ' + (pending + ' ' + t).trim() + ' »' + hint;
   };
   rec.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -459,31 +510,48 @@ function listen() {
     }
   };
   rec.onend = () => {
-    if (!inCall) return;
-    if (finalText.trim()) handleUser(finalText.trim());
-    else setTimeout(listen, 300);
+    if (!inCall || busy || me !== rec) return;
+    if (heard.trim()) pending = (pending + ' ' + heard).trim();
+    if (sendNow) { sendNow = false; return flushPending(); }
+    if (pending && !sendTimer) armSend();   // espera un rato por si sigues
+    setTimeout(listen, heard.trim() ? 0 : 250);
   };
   try { rec.start(); } catch { setTimeout(listen, 500); }
 }
 
-async function handleUser(text) {
+async function handleUser(text, shown) {
   if (busy) return;
   busy = true;
+  clearPending();
   try { rec && rec.abort(); } catch {}
-  addMsg('u', text);
+  addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
   try {
     const r = await askLLM(text);
     addMsg('t', r.fr, r.es);
+    addVocab(r.nw);
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
+    if (r.ex && r.exPos !== 'after') await sayEs(r.ex);
     await speak(r.fr);
+    if (r.ex && r.exPos === 'after') await sayEs(r.ex);
   } catch (e) {
     addMsg('t', '⚠️ ' + e.message);
     history.pop();
   }
   busy = false;
   if (inCall) { setState('idle', ''); listen(); }
+}
+
+// Palabras nuevas de la clase, siempre a la vista (apoyo visual)
+let vocab = [];
+function addVocab(list) {
+  for (const w of list || []) if (!vocab.includes(w)) vocab.push(w);
+  vocab = vocab.slice(-12);
+  const box = $('vocab');
+  box.classList.toggle('hidden', !vocab.length);
+  box.innerHTML = '';
+  for (const w of vocab) { const c = document.createElement('span'); c.textContent = w; box.appendChild(c); }
 }
 
 async function startCall() {
@@ -504,7 +572,7 @@ async function startCall() {
     try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
     catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
   }
-  history = []; sessionSummary = '';
+  history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
   $('log').innerHTML = '';
   $('setup').classList.add('hidden');
@@ -538,17 +606,26 @@ $('test').onclick = async () => {
     out.textContent = '❌ No conecta (' + e.message + '). Revisa que el servidor esté encendido, la URL y el permiso CORS.'; out.style.color = 'var(--bad)';
   }
 };
+$('orb').onclick = () => {
+  if (!inCall || busy || muted) return;
+  if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
+};
+const quick = (text, shown) => { if (inCall && !busy) handleUser(text, shown); };
+$('cNo').onclick = () => quick('No entendí. Explícamelo en español con otras palabras y con un ejemplo, y luego dímelo otra vez en ' + L().name + ' más fácil.', '🤔 No entendí');
+$('cSlow').onclick = () => { slowMode = true; quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
+$('cRep').onclick = () => quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
 $('start').onclick = startCall;
 $('hang').onclick = hangUp;
 $('mute').onclick = () => {
   muted = !muted;
   $('mute').textContent = muted ? '🔇' : '🎤';
-  if (muted) { try { rec && rec.abort(); } catch {} setState('idle', 'Micrófono en silencio'); }
+  if (muted) { clearPending(); try { rec && rec.abort(); } catch {} setState('idle', 'Micrófono en silencio'); }
   else listen();
 };
 function sendTyped() {
   const t = $('typed').value.trim();
   if (!t) return;
+  clearPending();
   $('typed').value = '';
   if (speechSynthesis) speechSynthesis.cancel();
   handleUser(t);
