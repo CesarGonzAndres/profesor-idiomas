@@ -118,7 +118,7 @@ function checkSession(tok) {
 }
 
 // ---------- Conversación ----------
-let inflight = 0;
+let inflight = 0, warmAt = 0;
 function cleanBody(raw) {
   const b = JSON.parse(raw);
   if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 40) throw new Error('mensajes');
@@ -209,6 +209,11 @@ const server = http.createServer(async (req, res) => {
       try { const local = req.headers['x-prefer-engine'] === 'opencode';
         const r = await chat(clean, local); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
+    }
+    if (req.method === 'POST' && url === '/warm') {   // carga el modelo en la GPU antes de la primera respuesta
+      if (limited('warm:' + ip, 6)) return send(429, { error: { message: 'Demasiado rápido' } });
+      if (Date.now() - warmAt > 60000) { warmAt = Date.now(); request(new URL(cfg.ollamaUrl).origin + '/api/generate', { method: 'POST', body: JSON.stringify({ model: cfg.ollamaModel, keep_alive: '20m' }), timeout: 90000 }).catch(() => {}); }
+      return send(200, { ok: true });
     }
     if (req.method === 'POST' && url === '/log') {
       if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
