@@ -73,6 +73,9 @@ small{color:var(--mute);display:block;margin-top:8px}
         <option value="B1">B1 · Intermedio</option>
         <option value="B2">B2 · Intermedio alto</option>
       </select>
+      <button class="primary" id="start">📞 Iniciar llamada</button>
+      <div class="err" id="setupErr"></div>
+      <div id="advanced" class="hidden">
       <label for="mode">Tipo de práctica</label>
       <select id="mode">
         <option value="plan">Lección del día (plan de 30 días)</option>
@@ -81,6 +84,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       </select>
       <label for="provider">Motor de IA</label>
       <select id="provider">
+        <option value="auto">Automático (recomendado)</option>
         <option value="compat">Local (Ollama, LM Studio…) · gratis</option>
         <option value="anthropic">Claude (Anthropic) · de pago por uso</option>
         <option value="gemini">Gemini (Google) · tiene capa gratuita</option>
@@ -93,10 +97,9 @@ small{color:var(--mute);display:block;margin-top:8px}
       <input type="password" id="key" autocomplete="off" placeholder="Pega tu clave aquí">
       <label for="model">Modelo</label>
       <input type="text" id="model">
-      <small>La clave se guarda solo en este navegador (localStorage) y se envía directamente al proveedor. No hay servidor intermedio ni clave en el código.</small>
+      <small>Opciones avanzadas: normalmente no hace falta tocar nada. Las claves se guardan solo en este navegador.</small>
       <div id="urlTest" class="hidden"><button class="icon" id="test" type="button" style="margin-top:10px">🔌 Probar conexión</button> <span id="testOut" style="font-size:.85rem"></span></div>
-      <button class="primary" id="start">📞 Llamar a la profesora</button>
-      <div class="err" id="setupErr"></div>
+      </div>
     </div>
   </section>
 
@@ -178,7 +181,7 @@ function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
   $('level').value = LS('level') || 'A1';
   $('mode').value = LS('mode') || 'plan';
-  $('provider').value = LS('provider') || 'compat';
+  $('provider').value = LS('provider') || 'auto';
   loadProviderFields();
   syncProvider();
   renderTitle();
@@ -188,7 +191,7 @@ function syncProvider() { const local = ['compat', 'opencode'].includes($('provi
   $('urlRow').classList.toggle('hidden', !local);
   $('urlTest').classList.toggle('hidden', !local); }
 $('provider').onchange = () => { loadProviderFields(); syncProvider(); };
-$('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
+$('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
 
 // ---------- Prompt de la profesora ----------
 function systemPrompt() {
@@ -217,9 +220,37 @@ const KEEP = 8;        // mensajes recientes que se envían completos
 const MAX_HIST = 16;   // al pasar de esto, se resume lo antiguo
 let sessionSummary = '', summarizing = null;
 
+// ---------- Elección automática del motor ----------
+let engine = null;
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+async function detectEngine() {
+  const chosen = $('provider').value;
+  if (chosen !== 'auto') return { provider: chosen, key: $('key').value.trim(), model: $('model').value.trim(), url: $('url').value.trim() };
+  // 1) Ollama en este equipo
+  try {
+    const r = await withTimeout(fetch('http://localhost:11434/v1/models'), 2000);
+    if (r.ok) {
+      const ids = ((await r.json()).data || []).map(m => m.id);
+      const model = ids.includes('gemma3:12b') ? 'gemma3:12b' : ids.find(i => !/embed/i.test(i));
+      if (model) return { provider: 'compat', key: '', model, url: 'http://localhost:11434/v1' };
+    }
+  } catch {}
+  // 2) Proxy local de OpenCode (la clave vive en el PC, no aquí)
+  try {
+    await withTimeout(fetch('http://127.0.0.1:8787/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }), 2000);
+    return { provider: 'opencode', key: '', model: 'claude-haiku-5-5', url: 'http://127.0.0.1:8787/v1' };
+  } catch {}
+  // 3) Una clave guardada antes en este navegador (avanzado)
+  for (const p of ['anthropic', 'gemini']) {
+    const k = LS('key_' + p);
+    if (k) return { provider: p, key: k, model: LS('model_' + p) || DEFAULT_MODEL[p], url: '' };
+  }
+  return null;
+}
+
 // Llamada genérica al motor elegido. Devuelve el texto crudo.
 async function callLLM(system, msgs, maxTokens = 400, json = true) {
-  const provider = $('provider').value, key = $('key').value.trim(), model = $('model').value.trim();
+  const { provider, key, model, url } = engine;
   if (provider === 'anthropic') {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -231,7 +262,7 @@ async function callLLM(system, msgs, maxTokens = 400, json = true) {
     return j.content.map(c => c.text || '').join('');
   }
   if (provider === 'compat' || provider === 'opencode') {
-    const r = await fetch($('url').value.replace(/\/$/, '') + '/chat/completions', {
+    const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(key && provider === 'compat' ? { authorization: 'Bearer ' + key } : {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
@@ -401,8 +432,14 @@ async function handleUser(text) {
 }
 
 async function startCall() {
+  // Desbloquear la síntesis de voz en móviles
+  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
   $('setupErr').textContent = '';
-  if (!$('key').value.trim() && !['compat', 'opencode'].includes($('provider').value)) { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
+  $('start').disabled = true; $('setupErr').textContent = 'Conectando…';
+  engine = await detectEngine();
+  $('start').disabled = false;
+  if (!engine) { $('setupErr').textContent = 'Todavía no hay un motor de IA disponible en este dispositivo. Desde tu PC funciona con Ollama encendido; en el celular lo estamos preparando.'; return; }
+  $('setupErr').textContent = '';
   ['lang', 'level', 'mode', 'provider'].forEach(k => setLS(k, $(k).value));
   FIELDS.forEach(saveField);
   // Pedir permiso de micrófono dentro del gesto del usuario
@@ -410,8 +447,6 @@ async function startCall() {
     try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
     catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
   }
-  // Desbloquear la síntesis de voz en móviles
-  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
   history = []; sessionSummary = '';
   pickVoice();
   $('log').innerHTML = '';
