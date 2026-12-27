@@ -10,12 +10,6 @@ if (-not (Get-Command cloudflared -ErrorAction SilentlyContinue)) {
   winget install --id Cloudflare.cloudflared -e --accept-source-agreements --accept-package-agreements
   Write-Host 'Cierra y abre PowerShell si no encuentra cloudflared, y vuelve a ejecutar este script.'
 }
-if (-not (Test-Path (Join-Path $dir 'config.json'))) {
-  node (Join-Path $PSScriptRoot 'server.js')   # crea config.json de ejemplo y sale
-  Write-Host "Edita $dir\config.json (correo permitido, googleClientId y ntfyTopic) y vuelve a ejecutar este script."
-  exit 1
-}
-
 $server = Join-Path $PSScriptRoot 'server.js'
 $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\profesor-idiomas.vbs'
 $cmd = 'cmd /c node ""' + $server + '"" >> ""' + $dir + '\service.log"" 2>&1'

@@ -28,7 +28,8 @@ La API de OpenCode no admite llamadas directas desde una web (no responde al pre
 
 El proxy escucha solo en 127.0.0.1, rechaza cualquier petición cuyo origen no sea `https://cesargonzandres.github.io` y nunca expone la clave a la web.
 
-## Servicio en el PC (acceso desde el celular con Google)
-`service/server.js` corre en el PC, responde con Ollama y usa OpenCode solo si Ollama falla. Solo acepta el correo de Google permitido, publica una dirección HTTPS gratuita (cloudflared, sin cuenta) y la anuncia firmada en ntfy.sh; la app la descubre sola. Todo secreto vive en `%APPDATA%\profesor-idiomas` (fuera del repositorio): `config.json` (correo permitido, Client ID de Google, tema), `opencode.key` (clave de OpenCode, solo el texto), `signing.json`, `secret.key`.
-Límites: 20 mensajes/min por IP, 3 en paralelo, tope diario de 3000 mensajes y 300 de OpenCode, cuerpo ≤ 100 KB, `max_tokens` ≤ 500, modelo fijado por el servicio.
-Instalación: `powershell -ExecutionPolicy Bypass -File service\instalar.ps1`. Tras el primer arranque, `public-key.json` contiene la clave pública que va en `config.js` (`announceKey`).
+## Servicio en el PC (acceso desde el celular)
+`service/server.js` corre en el PC, responde con Ollama y usa OpenCode solo si Ollama falla. Publica una dirección HTTPS gratuita (cloudflared, sin cuenta) y la anuncia firmada en ntfy.sh; la app la descubre sola. Por ahora el acceso es abierto a quien tenga la URL; el inicio de sesión con Google está implementado pero apagado (`requireLogin` en `config.js` y en `%APPDATA%\profesor-idiomas\config.json`, más `allowedEmail` y `googleClientId`).
+Secretos fuera del repositorio, en `%APPDATA%\profesor-idiomas`: `opencode.key` (solo la clave de OpenCode), `signing.json`, `secret.key`, `config.json`.
+Límites: 20 mensajes/min por IP, 3 en paralelo, 1500 mensajes/día y 60 de OpenCode/día, cuerpo ≤ 100 KB, `max_tokens` ≤ 500, modelo fijado por el servicio.
+Instalación (arranca solo con Windows): `powershell -ExecutionPolicy Bypass -File service\instalar.ps1`. Tras el primer arranque, `public-key.json` contiene la clave pública que va en `config.js` (`announceKey`).

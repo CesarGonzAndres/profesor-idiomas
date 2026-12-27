@@ -291,7 +291,7 @@ async function detectEngine() {
   const svc = await findService();
   if (svc) {
     const session = LS('session');
-    if (session) return { provider: 'service', key: session, model: 'auto', url: svc + '/v1' };
+    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1' };
     return { needLogin: true, url: svc };
   }
   // 3) Una clave guardada antes en este navegador (avanzado)

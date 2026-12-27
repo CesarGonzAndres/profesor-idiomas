@@ -16,19 +16,18 @@ const writeJSON = (f, v) => fs.writeFileSync(path.join(DIR, f), JSON.stringify(v
 
 // ---------- Configuración ----------
 const cfgPath = path.join(DIR, 'config.json');
-if (!fs.existsSync(cfgPath)) {
-  writeJSON('config.json', { allowedEmail: 'tu-correo@gmail.com', googleClientId: 'PEGA-AQUI-EL-CLIENT-ID.apps.googleusercontent.com', ntfyTopic: 'pega-el-tema-de-la-app' });
-  console.log(`Creé ${cfgPath}. Complétalo (correo permitido, Client ID de Google y tema) y vuelve a ejecutar.`);
-  process.exit(1);
-}
+if (!fs.existsSync(cfgPath)) writeJSON('config.json', { requireLogin: false });
+// El tema de anuncio sale de la configuración pública de la app (config.js), así no hay nada que copiar a mano
+function appTopic() { try { return /ntfyTopic:\s*'([^']+)'/.exec(fs.readFileSync(path.join(__dirname, '..', 'config.js'), 'utf8'))[1]; } catch { return ''; } }
 const cfg = Object.assign({
   port: 8787, allowedOrigin: 'https://cesargonzandres.github.io',
   ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
-  opencodeDailyCap: 300, dailyCap: 3000, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
+  opencodeDailyCap: 60, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
 }, readJSON('config.json', {}));
-const allowedEmail = String(cfg.allowedEmail).toLowerCase();
+const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
+if (!cfg.ntfyTopic) cfg.ntfyTopic = appTopic();
 
 const secretPath = path.join(DIR, 'secret.key');
 if (!fs.existsSync(secretPath)) fs.writeFileSync(secretPath, crypto.randomBytes(32).toString('hex'));
@@ -115,7 +114,7 @@ function checkSession(tok) {
   const good = crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
   if (mac.length !== good.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(good))) return false;
   const p = b64uJSON(body);
-  return p.x > Date.now() && String(p.e).toLowerCase() === allowedEmail;
+  return p.x > Date.now() && !!allowedEmail && String(p.e).toLowerCase() === allowedEmail;
 }
 
 // ---------- Conversación ----------
@@ -160,6 +159,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url === '/health') return send(200, { ok: true });
 
     if (req.method === 'POST' && url === '/auth/google') {
+      if (!cfg.requireLogin) return send(404, { error: { message: 'Inicio de sesión desactivado' } });
       if (limited('auth:' + ip, 10)) return send(429, { error: { message: 'Demasiados intentos' } });
       try {
         const email = await verifyGoogle(JSON.parse(await readBody(req, 8000)).credential);
@@ -168,7 +168,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url === '/v1/chat/completions') {
-      if (!checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
+      if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
       if (limited('chat:' + ip, cfg.perIpPerMinute)) return send(429, { error: { message: 'Vas muy rápido, espera un momento' } });
       if (bumpUsage().total >= cfg.dailyCap) return send(429, { error: { message: 'Se alcanzó el tope diario de uso' } });
       if (inflight >= cfg.maxConcurrent) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
@@ -181,7 +181,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { log('Error:', e.message); if (!res.headersSent) send(500, { error: { message: 'Error interno' } }); }
 });
 server.listen(PORT, '127.0.0.1', () => {
-  log(`Servicio listo en http://127.0.0.1:${PORT} · correo permitido: ${allowedEmail} · datos en ${DIR}`);
+  log(`Servicio listo en http://127.0.0.1:${PORT} · acceso: ${cfg.requireLogin ? 'solo ' + allowedEmail + ' (Google)' : 'abierto a quien tenga la URL'} · datos en ${DIR}`);
   log('Clave pública de firma (va en la app):', JSON.stringify(JSON.parse(fs.readFileSync(path.join(DIR, 'public-key.json'), 'utf8'))));
   if (cfg.tunnel) startTunnel();
 });
