@@ -251,12 +251,12 @@ function pushHint() {
 }
 const wordCount = t => t.trim().split(/\s+/).filter(Boolean).length;
 const wordsEst = w => w <= 2 ? 0.5 : w <= 5 ? 1.5 : w <= 9 ? 2.5 : w <= 16 ? 3.5 : 4;
-const setLevel = (d, i, msg) => { d.lv = i; d.n = 0; d.ema = i; d.down = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
+const setLevel = (d, i, msg) => { d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
 // Antes de contestar: si lo que dice es claramente de más nivel, el profesor ya responde al nivel nuevo
 function preAssess(text) {
   const d = detState(), w = wordCount(text);
-  if (w >= 17 && d.lv <= 2) setLevel(d, 3, `📈 Se nota que sabes bastante: hablemos a nivel ${LV[3]}.`);
-  else if (w >= 10 && d.lv <= 1) setLevel(d, 2, `📈 Vas más suelto de lo que pensaba: subimos a ${LV[2]}.`);
+  if (w >= 14 && d.lv <= 2) setLevel(d, 3, `📈 Se nota que sabes bastante: hablemos a nivel ${LV[3]}.`);
+  else if (w >= 9 && d.lv <= 1) setLevel(d, 2, `📈 Vas más suelto de lo que pensaba: subimos a ${LV[2]}.`);
 }
 function observe(text, r, notUnderstood) {
   const d = detState(), w = wordCount(text);
@@ -265,7 +265,8 @@ function observe(text, r, notUnderstood) {
   if (!notUnderstood) { if (r.ex) sc -= 0.3; if (lastConf < 0.6) sc -= 0.3; }
   sc = Math.max(0, Math.min(4, sc));
   // Evidencia clara hacia arriba: se salta de una vez, aunque sean varios niveles
-  if (!notUnderstood && sc >= d.lv + 1.5 && d.lv < 4) return setLevel(d, Math.min(4, Math.round(sc - 0.2)), `📈 ¡Vas más suelto! Subimos el nivel a ${LV[Math.min(4, Math.round(sc - 0.2))]}.`);
+  d.up = sc >= d.lv + 1 ? (d.up || 0) + 1 : 0;
+  if (!notUnderstood && (sc >= d.lv + 1.5 || d.up >= 2) && d.lv < 4) return setLevel(d, Math.min(4, Math.round(sc - 0.2)), `📈 ¡Vas más suelto! Subimos el nivel a ${LV[Math.min(4, Math.round(sc - 0.2))]}.`);
   d.ema = d.n ? d.ema * 0.7 + sc * 0.3 : sc * 0.5 + d.lv * 0.5; d.n++;
   d.down = sc <= d.lv - 1 ? (d.down || 0) + 1 : 0;
   if (d.n >= 3 && d.ema >= d.lv + 0.7 && d.lv < 4) return setLevel(d, d.lv + 1, `📈 ¡Vas más suelto! Subimos el nivel a ${LV[d.lv + 1]}.`);
@@ -288,7 +289,7 @@ function systemPrompt() {
   const level = curLevel(), mode = $('mode').value, day = progress().day || 1;
   const lg = L();
   const modeText = {
-    plan: level === 'A0' ? `Plan desde cero: avanza muy despacio, de saludo en saludo; recuerda que cada turno enseña UNA sola expresión nueva.` : `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`,
+    plan: 'Si el alumno trae un tema propio, ese tema manda y el plan queda en pausa. ' + (level === 'A0' ? `Plan desde cero: avanza muy despacio, de saludo en saludo; recuerda que cada turno enseña UNA sola expresión nueva.` : `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`),
     free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
     role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
   }[mode];
@@ -468,6 +469,7 @@ async function saveSessionMemory() {
   } catch {}
 }
 
+const REJECT = /(too|muy|demasiado|trop|zu|troppo) (complicat\w*|complex\w*|difficult\w*|difícil|difficile|schwer|compliqu\w*)|(a (little|bit)|un poco|un peu) (complicat\w*|complicad\w*|compliqu\w*)|(something|algo|autre chose|etwas|qualcosa) (a (little|bit) )?(easier|simpler|más fácil|más sencillo|plus simple|einfacher|più semplice)|let[’']s (go back|return)|let[’']s practice saying hello|volvamos a|devolvamos|retournons|revenons (à|aux)/i;
 async function askLLM(userText) {
   if (summarizing) await summarizing;
   history.push({ role: 'user', text: userText });
@@ -486,6 +488,14 @@ async function askLLM(userText) {
       const r2 = await callLLM(sys + `\n\nATENCIÓN: tu respuesta anterior tenía ${words} palabras en "fr". ${tooLong ? `El máximo para el nivel ${lvl} es ${MAXW[lvl]}: reescríbela más corta y más simple` : `Para el nivel ${lvl} debe tener al menos ${MINW[lvl]} palabras: reescríbela con más contenido (reacción, algo tuyo y una pregunta que lo haga razonar)`}, con el mismo formato JSON.`, history);
       const p2 = parseReply(r2);
       if (p2.fr.trim()) { raw = r2; rep = p2; }
+    } catch {}
+  }
+  // Red de seguridad: si aun así rechaza el tema del alumno o lo manda a lo básico, se le obliga a responder al tema
+  if (REJECT.test(rep.fr + ' ' + rep.es) && userText.trim().split(/\s+/).length >= 6) {
+    try {
+      const r3 = await callLLM(sys + `\n\nATENCIÓN: el alumno quiere hablar de esto: «${userText}». Responde DE VERDAD a ese tema, con tu opinión o un dato, en frases sencillas y claras, y termina con una pregunta sobre ese mismo tema. PROHIBIDO decir que es complicado o difícil, proponer otro tema o volver a los saludos o al guion. Mismo formato JSON.`, history);
+      const p3 = parseReply(r3);
+      if (p3.fr.trim() && !REJECT.test(p3.fr + ' ' + p3.es)) { raw = r3; rep = p3; }
     } catch {}
   }
   history.push({ role: 'assistant', text: raw });
