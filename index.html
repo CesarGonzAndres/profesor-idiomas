@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213d">
-<title>Profesor de francés · Llamada</title>
+<title>Profesor de idiomas · Llamada</title>
 <style>
 :root{--bg:#14213d;--card:#1f2f57;--ink:#f4f1ea;--mute:#9fb0d6;--acc:#fca311;--ok:#5fd08a;--bad:#ef6a6a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -45,12 +45,22 @@ small{color:var(--mute);display:block;margin-top:8px}
 <body>
 <div class="app">
   <header>
-    <div><h1>🇫🇷 Madame Claire</h1><div class="stats" id="stats"></div></div>
+    <div><h1 id="title">🇫🇷 Madame Claire</h1><div class="stats" id="stats"></div></div>
     <button class="icon" id="gear" aria-label="Ajustes">⚙️</button>
   </header>
 
   <section id="setup">
     <div class="panel">
+      <label for="lang">Idioma a practicar</label>
+      <select id="lang">
+        <option value="fr">🇫🇷 Francés</option>
+        <option value="zh">🇨🇳 Chino mandarín</option>
+        <option value="en">🇬🇧 Inglés</option>
+        <option value="de">🇩🇪 Alemán</option>
+        <option value="it">🇮🇹 Italiano</option>
+        <option value="pt">🇧🇷 Portugués</option>
+        <option value="ja">🇯🇵 Japonés</option>
+      </select>
       <label for="level">Tu nivel</label>
       <select id="level">
         <option value="A1">A1 · Principiante total</option>
@@ -91,7 +101,7 @@ small{color:var(--mute);display:block;margin-top:8px}
     </div>
     <div class="controls">
       <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
-      <input type="text" id="typed" placeholder="O escribe en francés…" autocomplete="off">
+      <input type="text" id="typed" placeholder="O escribe en el idioma…" autocomplete="off">
       <button class="icon" id="send">➤</button>
     </div>
     <button class="hang" id="hang">Colgar</button>
@@ -104,10 +114,24 @@ const LS = k => localStorage.getItem('pf_' + k);
 const setLS = (k, v) => localStorage.setItem('pf_' + k, v);
 const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b' };
 
+// ---------- Idiomas ----------
+const LANGS = {
+  fr: { name: 'francés', flag: '🇫🇷', teacher: 'Madame Claire', tts: 'fr-FR', extra: '' },
+  zh: { name: 'chino mandarín', flag: '🇨🇳', teacher: 'Lǎoshī Mei (美老师)', tts: 'zh-CN', extra: 'Escribe en caracteres simplificados. En el campo "es" incluye siempre el pinyin con tonos de lo que dices y su traducción. Introduce los tonos poco a poco y practica pronunciación.' },
+  en: { name: 'inglés', flag: '🇬🇧', teacher: 'Teacher Emma', tts: 'en-US', extra: '' },
+  de: { name: 'alemán', flag: '🇩🇪', teacher: 'Frau Anna', tts: 'de-DE', extra: '' },
+  it: { name: 'italiano', flag: '🇮🇹', teacher: 'Maestra Giulia', tts: 'it-IT', extra: '' },
+  pt: { name: 'portugués', flag: '🇧🇷', teacher: 'Professora Ana', tts: 'pt-BR', extra: '' },
+  ja: { name: 'japonés', flag: '🇯🇵', teacher: 'Yuki-sensei', tts: 'ja-JP', extra: 'Usa kana y kanji sencillos. En el campo "es" incluye el romaji y la traducción.' }
+};
+const L = () => LANGS[$('lang').value];
+function renderTitle() { $('title').textContent = `${L().flag} ${L().teacher}`; }
+
 // ---------- Progreso ----------
 function today() { return new Date().toISOString().slice(0, 10); }
-function progress() { try { return JSON.parse(LS('progress')) || {}; } catch { return {}; } }
-function saveProgress(p) { setLS('progress', JSON.stringify(p)); }
+const pkey = () => $('lang').value === 'fr' ? 'progress' : 'progress_' + $('lang').value;
+function progress() { try { return JSON.parse(LS(pkey())) || {}; } catch { return {}; } }
+function saveProgress(p) { setLS(pkey(), JSON.stringify(p)); }
 function renderStats() {
   const p = progress();
   $('stats').textContent = `Día ${p.day || 1} de 30 · ${Math.round((p.minutes || 0))} min practicados · racha ${p.streak || 0}`;
@@ -129,6 +153,7 @@ function markSession(minutes) {
 
 // ---------- Ajustes ----------
 function loadSettings() {
+  $('lang').value = LS('lang') || 'fr';
   $('level').value = LS('level') || 'A1';
   $('mode').value = LS('mode') || 'plan';
   $('provider').value = LS('provider') || 'anthropic';
@@ -136,7 +161,9 @@ function loadSettings() {
   $('model').value = LS('model') || DEFAULT_MODEL[$('provider').value];
   $('url').value = LS('url') || 'http://localhost:11434/v1';
   syncProvider();
+  renderTitle();
 }
+$('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
 function syncProvider() { $('urlRow').classList.toggle('hidden', $('provider').value !== 'compat'); }
 $('provider').onchange = () => { $('model').value = DEFAULT_MODEL[$('provider').value]; syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
@@ -149,16 +176,17 @@ function systemPrompt() {
     free: `Conversación libre sobre temas cotidianos que elija el alumno; si no sabe, propón uno.`,
     role: `Juega una situación real (café, hotel, aeropuerto, entrevista de trabajo, tienda, médico…). Propón una y haz de personaje; sal del personaje solo para corregir.`
   }[mode];
-  return `Eres Madame Claire, una profesora de francés cálida, paciente y motivadora. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking. ${modeText}
+  const lg = L();
+  return `Eres ${lg.teacher}, profesor/a de ${lg.name} cálido/a, paciente y motivador/a. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking de ${lg.name}. ${lg.extra} ${modeText}
 
 Reglas:
-- Habla en francés adaptado al nivel ${level} (A1: frases de 4-8 palabras, vocabulario básico, habla despacio; B1+: más natural). Turnos CORTOS: 1 a 3 frases, porque esto es una llamada.
+- Habla en ${lg.name} adaptado al nivel ${level} (A1: frases de 4-8 palabras, vocabulario básico, habla despacio; B1+: más natural). Turnos CORTOS: 1 a 3 frases, porque esto es una llamada.
 - Termina casi siempre con UNA pregunta o tarea sencilla para que el alumno hable.
 - Si el alumno comete un error, reformula la frase correcta de forma natural dentro de tu respuesta y explica brevemente el error en español en el campo "es". No corrijas todos los errores a la vez: solo el más importante.
 - El texto del alumno viene de reconocimiento de voz: ignora la puntuación y errores de transcripción obvios.
-- Si el alumno parece perdido o habla en español, ayúdalo con una pista en español y repite la frase en francés más simple.
-- Anima con naturalidad, sin exagerar. No uses emojis ni listas, porque tu "francés" se lee en voz alta.
-- Responde SIEMPRE solo con JSON válido, sin markdown: {"fr":"lo que dices en francés (se pronuncia en voz alta)","es":"nota breve en español: traducción de apoyo o corrección (puede ser cadena vacía)"}`;
+- Si el alumno parece perdido o habla en español, ayúdalo con una pista en español y repite la frase en ${lg.name} más simple.
+- Anima con naturalidad, sin exagerar. No uses emojis ni listas, porque tu texto se lee en voz alta.
+- Responde SIEMPRE solo con JSON válido, sin markdown: {"fr":"lo que dices en ${lg.name} (se pronuncia en voz alta)","es":"nota breve en español: traducción de apoyo o corrección (puede ser cadena vacía)"}`;
 }
 
 // ---------- LLM ----------
@@ -215,7 +243,8 @@ let rec = null, inCall = false, muted = false, busy = false, startedAt = 0, frVo
 
 function pickVoice() {
   const vs = speechSynthesis.getVoices();
-  frVoice = vs.find(v => /^fr[-_]FR/i.test(v.lang) && /google|natural|female|amelie|thomas/i.test(v.name)) || vs.find(v => /^fr/i.test(v.lang)) || null;
+  const code = L().tts, base = code.slice(0, 2).toLowerCase();
+  frVoice = vs.find(v => v.lang.replace('_', '-') === code && /google|natural|online/i.test(v.name)) || vs.find(v => v.lang.replace('_', '-') === code) || vs.find(v => v.lang.toLowerCase().startsWith(base)) || null;
 }
 if ('speechSynthesis' in window) { speechSynthesis.onvoiceschanged = pickVoice; pickVoice(); }
 
@@ -238,7 +267,7 @@ function speak(text) {
     if (!('speechSynthesis' in window) || !text) return res();
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'fr-FR';
+    u.lang = L().tts;
     if (frVoice) u.voice = frVoice;
     u.rate = $('level').value === 'A1' ? 0.85 : 0.95;
     u.onend = u.onerror = () => res();
@@ -250,11 +279,11 @@ function listen() {
   if (!inCall || muted || busy) return;
   if (!SR) { setState('idle', 'Tu navegador no soporta reconocimiento de voz: escribe abajo.'); return; }
   rec = new SR();
-  rec.lang = 'fr-FR';
+  rec.lang = L().tts;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
   let finalText = '', gotResult = false;
-  rec.onstart = () => setState('listening', 'Te escucho… habla en francés');
+  rec.onstart = () => setState('listening', 'Te escucho… habla en ' + L().name);
   rec.onresult = e => {
     let t = '';
     for (const r of e.results) { t += r[0].transcript; if (r.isFinal) finalText = t; }
@@ -280,11 +309,11 @@ async function handleUser(text) {
   busy = true;
   try { rec && rec.abort(); } catch {}
   addMsg('u', text);
-  setState('thinking', 'Madame Claire piensa…');
+  setState('thinking', 'El profesor piensa…');
   try {
     const r = await askLLM(text);
     addMsg('t', r.fr, r.es);
-    setState('speaking', 'Madame Claire habla…');
+    setState('speaking', 'El profesor habla…');
     await speak(r.fr);
   } catch (e) {
     addMsg('t', '⚠️ ' + e.message);
@@ -297,7 +326,7 @@ async function handleUser(text) {
 async function startCall() {
   $('setupErr').textContent = '';
   if (!$('key').value.trim() && $('provider').value !== 'compat') { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
-  ['level', 'mode', 'provider', 'key', 'model', 'url'].forEach(k => setLS(k, $(k).value));
+  ['lang', 'level', 'mode', 'provider', 'key', 'model', 'url'].forEach(k => setLS(k, $(k).value));
   // Pedir permiso de micrófono dentro del gesto del usuario
   if (navigator.mediaDevices?.getUserMedia) {
     try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
@@ -306,12 +335,13 @@ async function startCall() {
   // Desbloquear la síntesis de voz en móviles
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
   history = [];
+  pickVoice();
   $('log').innerHTML = '';
   $('setup').classList.add('hidden');
   $('call').classList.remove('hidden');
   inCall = true; muted = false; startedAt = Date.now();
   $('mute').textContent = '🎤';
-  await handleUser('Allô ? (El alumno acaba de llamar. Saluda y empieza la sesión.)');
+  await handleUser('(El alumno acaba de llamar. Saluda y empieza la sesión.)');
   // El primer mensaje del usuario es artificial: no lo mostramos
   const first = $('log').querySelector('.msg.u'); if (first) first.remove();
 }

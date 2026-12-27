@@ -1,6 +1,6 @@
-# Profesor de francés por llamada
+# Profesor de idiomas por llamada
 
-Web app estática (un solo `index.html`) para practicar speaking con "Madame Claire". Funciona en Chrome/Edge de Android y de escritorio (el reconocimiento de voz no existe en Firefox: allí se puede escribir).
+Web app estática (un solo `index.html`) para practicar speaking con un profesor de IA (francés por defecto; también chino, inglés, alemán, italiano, portugués y japonés: se añade uno nuevo en la tabla `LANGS` de `index.html`). Funciona en Chrome/Edge de Android y de escritorio (el reconocimiento de voz no existe en Firefox: allí se puede escribir).
 
 ## Motores
 - **Claude Haiku 5.5** (por defecto, de pago por uso, ~1-2 centavos por sesión de 30 min).
