@@ -51,6 +51,19 @@ small{color:var(--mute);display:block;margin-top:8px}
 #vocab{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;max-height:74px;overflow-y:auto}
 #vocab span{background:#2c4a85;border-radius:8px;padding:3px 9px;font-size:.82rem}
 .orb{cursor:pointer}
+.act{max-width:100%;width:100%;border:1px solid #fca31155}
+.act .acth{font-size:.8rem;color:var(--acc);margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
+.act .acth button{background:none;color:var(--mute);font-size:.8rem;padding:2px 6px}
+.act .q{font-weight:600;margin-bottom:8px}
+.act .opts{display:grid;gap:8px}
+.act .opts button,.act .tok{background:#2c4a85;border-radius:12px;padding:11px 12px;font-size:1rem;text-align:left}
+.act .opts button.ok,.act .slots.ok{background:#1f6b3d;outline:2px solid var(--ok)}
+.act .opts button.bad{background:#7a2c2c;outline:2px solid var(--bad)}
+.act .slots{min-height:46px;display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-radius:12px;background:#14213d;margin-bottom:8px;border:1px dashed #9fb0d655}
+.act .bank{display:flex;flex-wrap:wrap;gap:6px}
+.act .tok{text-align:center;padding:8px 12px}
+.act .tok.used{opacity:.25;pointer-events:none}
+.act .note{font-size:.85rem;color:var(--mute);margin-top:6px;min-height:1.2em}
 .err{color:var(--bad);font-size:.9rem;margin-top:8px}
 </style>
 </head>
@@ -755,7 +768,7 @@ async function handleUser(text, shown, s) {
   try {
     const artificial = /^\(El alumno acaba/.test(text) || /^(Habla más despacio|¿Puedes repetirlo|No entendí)/.test(text);
     if (!artificial && !keep) preAssess(text);
-    const nu = NOT_UNDERSTOOD.test(text), ex = !keep && nu && await explainLast(text);
+    const nu = !artificial && NOT_UNDERSTOOD.test(text), ex = !keep && nu && await explainLast(text);
     if (keep && keep.err) throw keep.err;
     const r = ex || (keep && keep.res) || await askLLM(text);
     if (!ex) history.push({ role: 'user', text }, { role: 'assistant', text: r.raw });
@@ -764,6 +777,7 @@ async function handleUser(text, shown, s) {
     logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
     const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', r.fr, r.es);
+    if (!ex) lastTeacherFr = r.fr;
     addVocab(r.nw);
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
@@ -776,7 +790,113 @@ async function handleUser(text, shown, s) {
     addMsg('t', '⚠️ ' + e.message);
   }
   busy = false; skipSpeech = false; teacherDoneAt = Date.now(); lastVoiceAt = 0;
+  if (inCall && actDue() && !/^\(El alumno acaba de hacer/.test(text)) { runActivity(); return; }
   if (inCall) { setState('idle', ''); listen(); }
+}
+
+
+// ---------- Actividades interactivas (las arma el código con lo que se está viendo: la respuesta correcta sale de ahí, no de adivinar) ----------
+let lastActTurn = 0, lastActKind = '', lastTeacherFr = '', actRunning = false;
+const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+function allPairs() {
+  const lang = $('lang').value, seen = new Set(learnedNow), out = [];
+  for (const v of vocab) { const i = v.indexOf('='); if (i > 0) { const t = v.slice(0, i).trim(), es = v.slice(i + 1).trim(); if (t && es && t.length <= 40 && es.length <= 40) out.push({ t, es }); } }
+  for (const l of (CURRICULUM[lang] || [])) for (const it of l.items) if (seen.has(it.t)) out.push({ t: it.t, es: it.es });
+  const u = new Map(); for (const p of out) u.set(norm(p.t), p);
+  return [...u.values()];
+}
+function makeChoice() {
+  const pairs = allPairs(); if (!pairs.length) return null;
+  const lang = $('lang').value, pool = [...pairs, ...((CURRICULUM[lang] || []).flatMap(l => l.items).map(i => ({ t: i.t, es: i.es })))];
+  const tgt = shuffle(pairs.slice(-4))[0], toEs = Math.random() < 0.6;
+  const key = p => toEs ? p.es : p.t, correct = key(tgt), seen = new Set([norm(correct)]), opts = [correct];
+  for (const p of shuffle(pool)) { const k = norm(key(p)); if (k && !seen.has(k) && norm(p.t) !== norm(tgt.t) && norm(p.es) !== norm(tgt.es)) { seen.add(k); opts.push(key(p)); if (opts.length === 3) break; } }
+  if (opts.length < 3) return null;
+  const o = shuffle(opts), act = { kind: 'choose', q: toEs ? `¿Qué significa «${tgt.t}»?` : `¿Cómo se dice «${tgt.es}»?`, opts: o, ans: o.indexOf(correct), say: tgt.t, tgt: correct };
+  return act.ans >= 0 && new Set(o.map(norm)).size === 3 ? act : null;
+}
+function makeBuild() {
+  const lang = $('lang').value; if (['zh', 'ja'].includes(lang) || !lastTeacherFr) return null;
+  const sents = lastTeacherFr.split(/(?<=[.!?])\s+/).map(x => x.replace(/[.!?¿¡…"«»,;:]+/g, '').trim()).filter(Boolean);
+  const cand = sents.filter(x => { const n = x.split(/\s+/).length; return n >= 3 && n <= 8; });
+  if (!cand.length) return null;
+  const target = cand[0], words = target.split(/\s+/);
+  let tokens = shuffle(words), tries = 0;
+  while (tokens.join(' ') === words.join(' ') && tries++ < 8) tokens = shuffle(words);
+  if (tokens.join(' ') === words.join(' ')) return null;
+  return { kind: 'build', target, tokens, say: target };
+}
+function actDue() {
+  return inCall && !lessonActive && !actRunning && callTurns >= 3 && callTurns - lastActTurn >= 4 && Math.random() < 0.75;
+}
+function showActivity(act) {
+  return new Promise(resolve => {
+    const d = document.createElement('div'); d.className = 'msg t act';
+    const h = document.createElement('div'); h.className = 'acth';
+    const lab = document.createElement('span'); lab.textContent = act.kind === 'choose' ? '🎯 Toca la respuesta correcta' : '🧩 Escucha y forma la frase';
+    const sk = document.createElement('button'); sk.textContent = 'Saltar ✕';
+    h.append(lab, sk); d.appendChild(h);
+    const t0 = Date.now(); let done = false, tries = 0;
+    const finish = (ok, skipped) => { if (done) return; done = true; sk.remove(); setTimeout(() => resolve({ ok, skipped: !!skipped, tries, ms: Date.now() - t0 }), skipped ? 0 : 1100); };
+    sk.onclick = () => finish(false, true);
+    if (act.kind === 'choose') {
+      const q = document.createElement('div'); q.className = 'q'; q.textContent = act.q;
+      const box = document.createElement('div'); box.className = 'opts';
+      act.opts.forEach((o, i) => {
+        const b = document.createElement('button'); b.textContent = o;
+        b.onclick = () => {
+          if (done) return; tries++;
+          const ok = i === act.ans; b.classList.add(ok ? 'ok' : 'bad');
+          if (!ok) box.children[act.ans].classList.add('ok');
+          [...box.children].forEach(x => x.disabled = true); finish(ok);
+        };
+        box.appendChild(b);
+      });
+      d.append(q, box);
+    } else {
+      const slots = document.createElement('div'); slots.className = 'slots';
+      const bank = document.createElement('div'); bank.className = 'bank';
+      const note = document.createElement('div'); note.className = 'note';
+      const play = document.createElement('button'); play.textContent = '🔊 Escuchar otra vez'; play.className = 'tok'; play.onclick = () => { const sv = slowMode; slowMode = true; speak(act.say).finally(() => { slowMode = sv; }); };
+      let chosen = [];
+      const render = () => {
+        slots.textContent = ''; chosen.forEach((ix, k) => { const b = document.createElement('button'); b.className = 'tok'; b.textContent = act.tokens[ix]; b.onclick = () => { if (done) return; chosen.splice(k, 1); render(); }; slots.appendChild(b); });
+        [...bank.children].forEach((b, ix) => b.classList.toggle('used', chosen.includes(ix)));
+        if (chosen.length === act.tokens.length && !done) check();
+      };
+      const check = () => {
+        tries++;
+        const ok = norm(chosen.map(i => act.tokens[i]).join(' ')) === norm(act.target);
+        if (ok) { slots.classList.add('ok'); note.textContent = '¡Correcto!'; return finish(true); }
+        if (tries >= 2) { note.textContent = 'Era: ' + act.target; slots.classList.add('ok'); return finish(false); }
+        note.textContent = 'Casi. Revisa el orden e inténtalo otra vez.'; setTimeout(() => { if (!done) { chosen = []; render(); } }, 1200);
+      };
+      act.tokens.forEach((w, ix) => { const b = document.createElement('button'); b.className = 'tok'; b.textContent = w; b.onclick = () => { if (done || chosen.includes(ix)) return; chosen.push(ix); render(); }; bank.appendChild(b); });
+      d.append(slots, bank, note, play);
+    }
+    $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight;
+  });
+}
+async function runActivity() {
+  const order = lastActKind === 'choose' ? [makeBuild, makeChoice] : [makeChoice, makeBuild];
+  let act = null; for (const f of order) { act = f(); if (act) break; }
+  if (!act) { busy = false; if (inCall) listen(); return; }
+  actRunning = true; busy = true; lastActTurn = callTurns; lastActKind = act.kind;
+  try {
+    setState('speaking', 'Un juego rápido…');
+    const card = showActivity(act);
+    await sayEs(act.kind === 'choose' ? 'Un juego rápido. Toca la respuesta correcta.' : 'Un juego rápido. Escucha la frase y fórmala tocando las fichas.');
+    if (act.kind === 'build') { const sv = slowMode; slowMode = true; await speak(act.say); slowMode = sv; }
+    else if (act.say) { await speak(act.say); }
+    setState('idle', 'Tu turno: toca en la pantalla');
+    const r = await card;
+    logEv('activity', { kind: act.kind, ok: r.ok, skipped: r.skipped, tries: r.tries, ms: r.ms });
+    busy = false; actRunning = false;
+    if (!inCall) return;
+    if (r.skipped) return listen();
+    const what = act.kind === 'choose' ? `eligió la respuesta correcta en «${act.q}»` : `formó la frase «${act.target}»`;
+    handleUser(`(El alumno acaba de hacer una actividad táctil y ${r.ok ? 'acertó: ' + what : 'falló (la respuesta correcta era «' + (act.tgt || act.target) + '»)'}. Reacciona en una frase natural y breve, sin exagerar, y sigue conversando con una pregunta relacionada con el tema.)`, r.ok ? '✅ Actividad: acertaste' : '❌ Actividad: no era esa');
+  } catch (e) { busy = false; actRunning = false; if (inCall) listen(); }
 }
 
 // Palabras nuevas de la clase, siempre a la vista (apoyo visual)
@@ -985,7 +1105,7 @@ async function startCall() {
     try { startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
     catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
   }
-  callId = rnd(); callTurns = 0; teacherDoneAt = 0;
+  callId = rnd(); callTurns = 0; teacherDoneAt = 0; lastActTurn = 0; lastActKind = ''; lastTeacherFr = ''; actRunning = false;
   logEv('call_start', { lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) });
   history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
