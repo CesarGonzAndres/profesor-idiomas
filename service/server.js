@@ -132,7 +132,8 @@ function cleanBody(raw) {
 async function chat(clean, preferOpencode) {
   const post = (url, model, headers) => request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...clean, model, ...(/claude/.test(model) ? { max_tokens: clean.max_tokens + 1000 } : {}) }), timeout: 90000 });
   if (preferOpencode && opencodeKey() && bumpUsage().opencode < cfg.opencodeDailyCap) {
-    try { const r = await post(cfg.opencodeUrl, cfg.opencodeModel, { authorization: 'Bearer ' + opencodeKey() }); bumpUsage('opencode'); return { ...r, engine: 'opencode' }; } catch (e) { log('OpenCode (preferido) falló:', e.message); }
+    bumpUsage('opencode');   // se reserva antes de llamar, para que las peticiones simultáneas no pasen el tope
+    try { const r = await post(cfg.opencodeUrl, cfg.opencodeModel, { authorization: 'Bearer ' + opencodeKey() }); if (r.status === 200) return { ...r, engine: 'opencode' }; log('OpenCode (preferido) respondió', r.status); } catch (e) { log('OpenCode (preferido) falló:', e.message); }
   }
   try {
     const r = await post(cfg.ollamaUrl, cfg.ollamaModel, {});
