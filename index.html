@@ -410,7 +410,7 @@ async function callLLM(system, msgs, maxTokens = 400, json = true) {
   if (provider === 'compat' || provider === 'service') {
     const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(engine.headers || {}) },
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(provider === 'service' && ['B1', 'B2'].includes(curLevel()) ? { 'x-prefer-engine': 'opencode' } : {}), ...(engine.headers || {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
     });
     const j = await r.json();

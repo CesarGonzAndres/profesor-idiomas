@@ -23,7 +23,7 @@ const cfg = Object.assign({
   port: 8787, allowedOrigin: 'https://cesargonzandres.github.io',
   ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
-  opencodeDailyCap: 60, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
+  opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
 }, readJSON('config.json', {}));
 const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
@@ -128,7 +128,7 @@ function cleanBody(raw) {
   });
   return { messages, max_tokens: Math.min(Number(b.max_tokens) || 400, 500), stream: false };
 }
-// preferOpencode: solo para pruebas locales (el PC), nunca desde el túnel
+// preferOpencode: la app lo pide en B1/B2 (Haiku). Sigue limitado por opencodeDailyCap; al agotarse o fallar, responde Gemma
 async function chat(clean, preferOpencode) {
   const post = (url, model, headers) => request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...clean, model, ...(/claude/.test(model) ? { max_tokens: clean.max_tokens + 1000 } : {}) }), timeout: 90000 });
   if (preferOpencode && opencodeKey() && bumpUsage().opencode < cfg.opencodeDailyCap) {
@@ -178,7 +178,7 @@ const server = http.createServer(async (req, res) => {
       if (inflight >= cfg.maxConcurrent) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
       let clean; try { clean = cleanBody(await readBody(req, 100000)); } catch (e) { return send(400, { error: { message: 'Petición no válida' } }); }
       inflight++;
-      try { const local = !req.headers['cf-connecting-ip'] && req.headers['x-prefer-engine'] === 'opencode';
+      try { const local = req.headers['x-prefer-engine'] === 'opencode';
         const r = await chat(clean, local); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
     }
