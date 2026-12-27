@@ -128,8 +128,12 @@ function cleanBody(raw) {
   });
   return { messages, max_tokens: Math.min(Number(b.max_tokens) || 400, 500), stream: false };
 }
-async function chat(clean) {
+// preferOpencode: solo para pruebas locales (el PC), nunca desde el túnel
+async function chat(clean, preferOpencode) {
   const post = (url, model, headers) => request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...clean, model }), timeout: 90000 });
+  if (preferOpencode && opencodeKey() && bumpUsage().opencode < cfg.opencodeDailyCap) {
+    try { const r = await post(cfg.opencodeUrl, cfg.opencodeModel, { authorization: 'Bearer ' + opencodeKey() }); bumpUsage('opencode'); return { ...r, engine: 'opencode' }; } catch (e) { log('OpenCode (preferido) falló:', e.message); }
+  }
   try {
     const r = await post(cfg.ollamaUrl, cfg.ollamaModel, {});
     if (r.status < 500 && r.status !== 404 && r.status !== 429) { bumpUsage('ollama'); return { ...r, engine: 'ollama' }; }
@@ -145,7 +149,7 @@ async function chat(clean) {
 
 // ---------- Servidor HTTP ----------
 const PORT = Number(process.env.PORT || cfg.port);
-const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
+const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
@@ -174,7 +178,8 @@ const server = http.createServer(async (req, res) => {
       if (inflight >= cfg.maxConcurrent) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
       let clean; try { clean = cleanBody(await readBody(req, 100000)); } catch (e) { return send(400, { error: { message: 'Petición no válida' } }); }
       inflight++;
-      try { const r = await chat(clean); return send(r.status, r.text, { 'x-engine': r.engine }); }
+      try { const local = !req.headers['cf-connecting-ip'] && req.headers['x-prefer-engine'] === 'opencode';
+        const r = await chat(clean, local); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
     }
     send(404, { error: { message: 'No existe' } });

@@ -612,6 +612,19 @@ const CURRICULUM = {
     { topic: 'La hora y los días', items: [I('Quelle heure est-il ?', '¿qué hora es?', 'kel ör e-til'), I('Il est trois heures', 'son las tres', 'il é truá zör'), I("Aujourd'hui", 'hoy', 'o-yhur-dui'), I('Demain', 'mañana', 'de-men'), I('Lundi', 'lunes', 'len-di'), I('Ce matin', 'esta mañana', 'se ma-ten'), I('À bientôt', 'hasta pronto', 'a bien-tó')] }
   ]
 };
+const SC = (fr, hint, ...accept) => ({ fr, hint, accept });
+const SCENES = {
+  fr: [
+    [SC('Bonjour !', 'Te saludan. Salúdala tú también.', 'Bonjour', 'Salut'), SC('Merci !', 'Te dan las gracias. Agradece tú también.', 'Merci'), SC('Au revoir !', 'Se despide. Despídete tú.', 'Au revoir')],
+    [SC("Comment tu t'appelles ?", "Te preguntan tu nombre. Di «Je m'appelle» y tu nombre.", "Je m'appelle"), SC('Enchanté ! Comment ça va ?', 'Te preguntan cómo estás. Responde que estás bien.', 'Ça va bien', 'Pas mal'), SC('Et toi ?', 'Te devuelven la pregunta. Responde otra vez.', 'Ça va bien', 'Pas mal')],
+    [SC('Bonjour ! Vous désirez ?', 'Estás en un café y te preguntan qué quieres. Pide un café: «Je voudrais un café».', 'Je voudrais', 'Un café'), SC('Voilà ! Et avec ça ?', 'Quieres agua. Di «De l’eau».', "De l'eau"), SC("C'est tout ?", 'Pide la cuenta.', "L'addition, s'il vous plaît")],
+    [SC('Dis : trois.', 'Repite el número que te piden.', 'Trois'), SC('Dis : sept.', 'Repite el número.', 'Sept'), SC('Dis : dix.', 'Repite el número.', 'Dix')],
+    [SC('Excusez-moi ? Vous cherchez quelque chose ?', 'Buscas el baño. Pregunta por «Les toilettes».', 'Les toilettes', 'Où est'), SC("D'où êtes-vous ?", 'Te preguntan de dónde eres. Di «Je suis de» y tu país.', 'Je suis de'), SC('Vous parlez français ?', 'Responde que hablas un poco de francés.', 'Je parle un peu français')],
+    [SC('Tu as des frères et sœurs ?', 'Responde con «Mon frère» o «Ma sœur».', 'Mon frère', 'Ma sœur'), SC('Et tes parents ?', 'Habla de tu madre o tu padre.', 'Ma mère', 'Mon père'), SC('Tu as des enfants ?', 'Responde: «J’ai un fils», «J’ai une fille» o «Non».', "J'ai un fils", "J'ai une fille", 'Non')],
+    [SC('Tu aimes le pain ?', 'Responde «J’aime» o «Je n’aime pas».', "J'aime", "Je n'aime pas"), SC('Tu as faim ?', 'Di que tienes hambre.', "J'ai faim"), SC('Un croissant ?', 'Te ofrecen uno. Di que está rico: «C’est bon».', "C'est bon")],
+    [SC('Quelle heure est-il ?', 'Di «Il est trois heures».', 'Il est trois heures'), SC('Tu pars quand ?', 'Responde «Demain».', 'Demain'), SC('À bientôt !', 'Se despiden. Despídete: «À bientôt».', 'À bientôt')]
+  ]
+};
 const a0Done = () => Number(LS('a0_' + $('lang').value) || 0);
 const lessonAvailable = () => $('level').value === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
 
@@ -707,10 +720,36 @@ async function runLesson() {
     LS('a0_' + $('lang').value) === null && setLS('a0_' + $('lang').value, '0');
     setLS('a0_' + $('lang').value, String(idx + 1));
     addMsg('t', `🎉 Lección ${idx + 1} completada`);
-    await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora vamos a practicarlas en una mini conversación.`);
+    await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora las usamos en una mini conversación.`);
   } catch (e) { if (e.message !== 'lesson-stop') { addMsg('t', '⚠️ ' + e.message); } lessonActive = false; busy = false; $('cSkip').classList.add('hidden'); return; }
+  try {
+    alive();
+    const scenes = (SCENES[$('lang').value] || [])[idx] || [];
+    if (scenes.length) {
+      addMsg('t', '🎬 Mini conversación');
+      for (const sc of scenes) {
+        alive(); say(sc.fr, sc.hint);
+        setState('speaking', 'Escucha…'); await speak(sc.fr); alive();
+        await sayEs(sc.hint); alive();
+        const it = { t: sc.accept[0], alt: sc.accept.slice(1) };
+        let ok = false;
+        for (let k = 0; k < 2 && !ok; k++) {
+          lessonCmd = null; setState('listening', 'Tu turno…');
+          const heard = lessonCmd ? [] : await listenOnce(12000); alive();
+          if (lessonCmd === 'skip') break;
+          if (heard && heard.length) addMsg('u', heard[0]);
+          ok = matches(heard, it);
+          if (ok) { await sayEs(pick(PRAISE)); alive(); }
+          else if (k === 0) { await sayEs('Inténtalo otra vez.'); alive(); }
+        }
+        if (!ok) { await sayEs('Podías decir:'); alive(); await speak(sc.accept[0]); alive(); }
+      }
+      addMsg('t', '✅ ¡Mini conversación lista!');
+      await sayEs('¡Muy bien! Volvemos mañana con la siguiente lección. Puedes colgar cuando quieras.'); alive();
+    }
+  } catch (e) { if (e.message !== 'lesson-stop') addMsg('t', '⚠️ ' + e.message); }
   lessonActive = false; busy = false; $('cSkip').classList.add('hidden');
-  if (inCall) await handleUser('(Empieza la mini conversación usando solo las frases de la lección.)', '🎬 Mini conversación');
+  if (inCall) { setState('idle', 'Lección terminada. Puedes colgar.'); }
 }
 
 async function startCall() {
