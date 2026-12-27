@@ -796,7 +796,7 @@ async function handleUser(text, shown, s) {
 
 
 // ---------- Actividades interactivas (las arma el código con lo que se está viendo: la respuesta correcta sale de ahí, no de adivinar) ----------
-let lastActTurn = 0, lastActKind = '', lastTeacherFr = '', actRunning = false;
+let lastChoiceT = '', lastActTurn = 0, lastActKind = '', lastTeacherFr = '', actRunning = false;
 const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 function allPairs() {
   const lang = $('lang').value, seen = new Set(learnedNow), out = [];
@@ -808,7 +808,7 @@ function allPairs() {
 function makeChoice() {
   const pairs = allPairs(); if (!pairs.length) return null;
   const lang = $('lang').value, pool = [...pairs, ...((CURRICULUM[lang] || []).flatMap(l => l.items).map(i => ({ t: i.t, es: i.es })))];
-  const tgt = shuffle(pairs.slice(-4))[0], toEs = Math.random() < 0.6;
+  const fresh = pairs.filter(p => p.t !== lastChoiceT), tgt = shuffle((fresh.length ? fresh : pairs).slice(-4))[0]; lastChoiceT = tgt.t; const toEs = Math.random() < 0.6;
   const key = p => toEs ? p.es : p.t, correct = key(tgt), seen = new Set([norm(correct)]), opts = [correct];
   for (const p of shuffle(pool)) { const k = norm(key(p)); if (k && !seen.has(k) && norm(p.t) !== norm(tgt.t) && norm(p.es) !== norm(tgt.es)) { seen.add(k); opts.push(key(p)); if (opts.length === 3) break; } }
   if (opts.length < 3) return null;
@@ -817,8 +817,10 @@ function makeChoice() {
 }
 function makeBuild() {
   const lang = $('lang').value; if (['zh', 'ja'].includes(lang) || !lastTeacherFr) return null;
-  const sents = lastTeacherFr.split(/(?<=[.!?])\s+/).map(x => x.replace(/[.!?¿¡…"«»,;:]+/g, '').trim()).filter(Boolean);
-  const cand = sents.filter(x => { const n = x.split(/\s+/).length; return n >= 3 && n <= 8; });
+  const INTERJ = /^(ah bon|ah|oh|eh bien|alors|ha|hm+|wow|tiens|bon|well|so|oh well|ay|vaya|bueno|ach|ah ja|also|beh|allora|oh là là|ouais|d'accord)\b[ ,!]*/i;
+  const colon = new Set();
+  const sents = lastTeacherFr.split(/(?<=[.!?])\s+/).map(x => { if (x.includes(':')) { x = x.slice(x.lastIndexOf(':') + 1); colon.add(x.replace(/[.!?¿¡…"«»,;:]+/g, '').replace(INTERJ, '').trim()); } x = x.replace(INTERJ, '').replace(INTERJ, ''); return x.replace(/[.!?¿¡…"«»,;:]+/g, '').trim(); }).filter(Boolean);
+  const cand = sents.filter(x => { const n = x.split(/\s+/).length; return n >= 3 && n <= 8; }).sort((x, y) => (colon.has(x) ? 0 : 1) - (colon.has(y) ? 0 : 1) || Math.abs(x.split(/\s+/).length - 5) - Math.abs(y.split(/\s+/).length - 5));
   if (!cand.length) return null;
   const target = cand[0], words = target.split(/\s+/);
   let tokens = shuffle(words), tries = 0;
