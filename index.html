@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<title>Profesor de francés · Llamada</title>
+<style>
+:root{--bg:#14213d;--card:#1f2f57;--ink:#f4f1ea;--mute:#9fb0d6;--acc:#fca311;--ok:#5fd08a;--bad:#ef6a6a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.app{max-width:560px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 12px)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+h1{font-size:1.1rem;margin:0}
+.stats{font-size:.8rem;color:var(--mute)}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+.icon{background:var(--card);border-radius:12px;padding:8px 12px}
+.panel{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
+select,input[type=text],input[type=password]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit}
+.primary{background:var(--acc);color:#14213d;font-weight:700;border-radius:14px;padding:14px 18px;width:100%;margin-top:14px}
+.hidden{display:none!important}
+small{color:var(--mute);display:block;margin-top:8px}
+#call{flex:1;display:flex;flex-direction:column}
+#log{flex:1;overflow-y:auto;padding:4px 2px;display:flex;flex-direction:column;gap:10px;min-height:120px}
+.msg{padding:10px 13px;border-radius:14px;max-width:88%}
+.msg.t{background:var(--card);align-self:flex-start}
+.msg.u{background:#2c4a85;align-self:flex-end}
+.msg .es{display:block;margin-top:6px;font-size:.85rem;color:var(--acc)}
+.stage{display:flex;flex-direction:column;align-items:center;padding:14px 0 6px}
+.orb{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd27a,var(--acc));display:grid;place-items:center;font-size:2.6rem;transition:transform .2s,box-shadow .2s}
+.orb.listening{box-shadow:0 0 0 14px #5fd08a33,0 0 0 30px #5fd08a1a;background:radial-gradient(circle at 35% 30%,#a8f0c4,var(--ok))}
+.orb.thinking{animation:pulse 1s infinite}
+.orb.speaking{animation:talk .5s infinite alternate}
+@keyframes pulse{50%{transform:scale(.93);opacity:.8}}
+@keyframes talk{to{transform:scale(1.08)}}
+#status{margin:10px 0 2px;color:var(--mute);font-size:.9rem;min-height:1.3em;text-align:center}
+.controls{display:flex;gap:10px;align-items:center}
+.controls .icon{flex:0 0 auto}
+.controls input{flex:1}
+.hang{background:var(--bad);border-radius:14px;padding:12px;width:100%;margin-top:10px;font-weight:700}
+.err{color:var(--bad);font-size:.9rem;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div><h1>🇫🇷 Madame Claire</h1><div class="stats" id="stats"></div></div>
+    <button class="icon" id="gear" aria-label="Ajustes">⚙️</button>
+  </header>
+
+  <section id="setup">
+    <div class="panel">
+      <label for="level">Tu nivel</label>
+      <select id="level">
+        <option value="A1">A1 · Principiante total</option>
+        <option value="A2">A2 · Básico</option>
+        <option value="B1">B1 · Intermedio</option>
+        <option value="B2">B2 · Intermedio alto</option>
+      </select>
+      <label for="mode">Tipo de práctica</label>
+      <select id="mode">
+        <option value="plan">Lección del día (plan de 30 días)</option>
+        <option value="free">Conversación libre</option>
+        <option value="role">Situación real (café, hotel, entrevista…)</option>
+      </select>
+      <label for="provider">Motor de IA</label>
+      <select id="provider">
+        <option value="anthropic">Claude (Anthropic) · de pago por uso</option>
+        <option value="gemini">Gemini (Google) · tiene capa gratuita</option>
+        <option value="compat">Local / compatible con OpenAI (Ollama, LM Studio…)</option>
+      </select>
+      <div id="urlRow" class="hidden"><label for="url">URL base (termina en /v1)</label>
+      <input type="text" id="url" placeholder="http://localhost:11434/v1">
+      <small>Ollama: <code>http://localhost:11434/v1</code> · LM Studio: <code>http://localhost:1234/v1</code>. Hay que permitir esta web en el servidor (CORS); pasos en el README. Si Chrome pregunta por acceso a la red local, acepta.</small></div>
+      <label for="key">Tu clave de API</label>
+      <input type="password" id="key" autocomplete="off" placeholder="Pega tu clave aquí">
+      <label for="model">Modelo</label>
+      <input type="text" id="model">
+      <small>La clave se guarda solo en este navegador (localStorage) y se envía directamente al proveedor. No hay servidor intermedio ni clave en el código.</small>
+      <button class="primary" id="start">📞 Llamar a la profesora</button>
+      <div class="err" id="setupErr"></div>
+    </div>
+  </section>
+
+  <section id="call" class="hidden">
+    <div id="log" aria-live="polite"></div>
+    <div class="stage">
+      <div class="orb" id="orb">🎙️</div>
+      <div id="status"></div>
+    </div>
+    <div class="controls">
+      <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
+      <input type="text" id="typed" placeholder="O escribe en francés…" autocomplete="off">
+      <button class="icon" id="send">➤</button>
+    </div>
+    <button class="hang" id="hang">Colgar</button>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const LS = k => localStorage.getItem('pf_' + k);
+const setLS = (k, v) => localStorage.setItem('pf_' + k, v);
+const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b' };
+
+// ---------- Progreso ----------
+function today() { return new Date().toISOString().slice(0, 10); }
+function progress() { try { return JSON.parse(LS('progress')) || {}; } catch { return {}; } }
+function saveProgress(p) { setLS('progress', JSON.stringify(p)); }
+function renderStats() {
+  const p = progress();
+  $('stats').textContent = `Día ${p.day || 1} de 30 · ${Math.round((p.minutes || 0))} min practicados · racha ${p.streak || 0}`;
+}
+function markSession(minutes) {
+  const p = progress();
+  const t = today();
+  if (p.last !== t) {
+    const y = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    p.streak = p.last === y ? (p.streak || 0) + 1 : 1;
+    if (p.last) p.day = Math.min(30, (p.day || 1) + 1);
+    p.last = t;
+  }
+  p.day = p.day || 1;
+  p.minutes = (p.minutes || 0) + minutes;
+  saveProgress(p);
+  renderStats();
+}
+
+// ---------- Ajustes ----------
+function loadSettings() {
+  $('level').value = LS('level') || 'A1';
+  $('mode').value = LS('mode') || 'plan';
+  $('provider').value = LS('provider') || 'anthropic';
+  $('key').value = LS('key') || '';
+  $('model').value = LS('model') || DEFAULT_MODEL[$('provider').value];
+  $('url').value = LS('url') || 'http://localhost:11434/v1';
+  syncProvider();
+}
+function syncProvider() { $('urlRow').classList.toggle('hidden', $('provider').value !== 'compat'); }
+$('provider').onchange = () => { $('model').value = DEFAULT_MODEL[$('provider').value]; syncProvider(); };
+$('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
+
+// ---------- Prompt de la profesora ----------
+function systemPrompt() {
+  const level = $('level').value, mode = $('mode').value, day = progress().day || 1;
+  const modeText = {
+    plan: `Estás en el DÍA ${day} de un plan de 30 días. Diseña la sesión de hoy (30 min): 1) saludo y repaso breve del día anterior, 2) enseña 5 palabras o expresiones nuevas del tema del día, usándolas en frases cortas, 3) haz que el alumno las use en una conversación real contigo, 4) cierra con un mini resumen de lo aprendido. Avanza el tema gradualmente según el día y el nivel.`,
+    free: `Conversación libre sobre temas cotidianos que elija el alumno; si no sabe, propón uno.`,
+    role: `Juega una situación real (café, hotel, aeropuerto, entrevista de trabajo, tienda, médico…). Propón una y haz de personaje; sal del personaje solo para corregir.`
+  }[mode];
+  return `Eres Madame Claire, una profesora de francés cálida, paciente y motivadora. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking. ${modeText}
+
+Reglas:
+- Habla en francés adaptado al nivel ${level} (A1: frases de 4-8 palabras, vocabulario básico, habla despacio; B1+: más natural). Turnos CORTOS: 1 a 3 frases, porque esto es una llamada.
+- Termina casi siempre con UNA pregunta o tarea sencilla para que el alumno hable.
+- Si el alumno comete un error, reformula la frase correcta de forma natural dentro de tu respuesta y explica brevemente el error en español en el campo "es". No corrijas todos los errores a la vez: solo el más importante.
+- El texto del alumno viene de reconocimiento de voz: ignora la puntuación y errores de transcripción obvios.
+- Si el alumno parece perdido o habla en español, ayúdalo con una pista en español y repite la frase en francés más simple.
+- Anima con naturalidad, sin exagerar. No uses emojis ni listas, porque tu "francés" se lee en voz alta.
+- Responde SIEMPRE solo con JSON válido, sin markdown: {"fr":"lo que dices en francés (se pronuncia en voz alta)","es":"nota breve en español: traducción de apoyo o corrección (puede ser cadena vacía)"}`;
+}
+
+// ---------- LLM ----------
+let history = [];
+async function askLLM(userText) {
+  history.push({ role: 'user', text: userText });
+  const provider = $('provider').value, key = $('key').value.trim(), model = $('model').value.trim();
+  const msgs = history.slice(-24);
+  let raw;
+  if (provider === 'anthropic') {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model, max_tokens: 400, system: systemPrompt(), messages: msgs.map(m => ({ role: m.role, content: m.text })) })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || r.statusText);
+    raw = j.content.map(c => c.text || '').join('');
+  } else if (provider === 'compat') {
+    const r = await fetch($('url').value.replace(/\/$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+      body: JSON.stringify({ model, max_tokens: 400, messages: [{ role: 'system', content: systemPrompt() }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || r.statusText);
+    raw = j.choices?.[0]?.message?.content || '';
+  } else {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt() }] },
+        contents: msgs.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] })),
+        generationConfig: { maxOutputTokens: 400, responseMimeType: 'application/json' }
+      })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || r.statusText);
+    raw = j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+  }
+  history.push({ role: 'assistant', text: raw });
+  return parseReply(raw);
+}
+function parseReply(raw) {
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (m) { try { const o = JSON.parse(m[0]); return { fr: String(o.fr || ''), es: String(o.es || '') }; } catch {} }
+  return { fr: raw.replace(/[{}"]/g, ''), es: '' };
+}
+
+// ---------- Voz ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, inCall = false, muted = false, busy = false, startedAt = 0, frVoice = null;
+
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  frVoice = vs.find(v => /^fr[-_]FR/i.test(v.lang) && /google|natural|female|amelie|thomas/i.test(v.name)) || vs.find(v => /^fr/i.test(v.lang)) || null;
+}
+if ('speechSynthesis' in window) { speechSynthesis.onvoiceschanged = pickVoice; pickVoice(); }
+
+function setState(s, text) {
+  const o = $('orb');
+  o.className = 'orb ' + s;
+  o.textContent = { listening: '👂', thinking: '💭', speaking: '🗣️', idle: '🎙️' }[s] || '🎙️';
+  $('status').textContent = text || '';
+}
+function addMsg(cls, text, es) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  d.textContent = text;
+  if (es) { const s = document.createElement('span'); s.className = 'es'; s.textContent = es; d.appendChild(s); }
+  $('log').appendChild(d);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+function speak(text) {
+  return new Promise(res => {
+    if (!('speechSynthesis' in window) || !text) return res();
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'fr-FR';
+    if (frVoice) u.voice = frVoice;
+    u.rate = $('level').value === 'A1' ? 0.85 : 0.95;
+    u.onend = u.onerror = () => res();
+    speechSynthesis.speak(u);
+  });
+}
+
+function listen() {
+  if (!inCall || muted || busy) return;
+  if (!SR) { setState('idle', 'Tu navegador no soporta reconocimiento de voz: escribe abajo.'); return; }
+  rec = new SR();
+  rec.lang = 'fr-FR';
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  let finalText = '', gotResult = false;
+  rec.onstart = () => setState('listening', 'Te escucho… habla en francés');
+  rec.onresult = e => {
+    let t = '';
+    for (const r of e.results) { t += r[0].transcript; if (r.isFinal) finalText = t; }
+    gotResult = true;
+    $('status').textContent = '« ' + t + ' »';
+    if (e.results[e.results.length - 1].isFinal) finalText = t;
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      inCall = false; setState('idle', 'Permiso de micrófono denegado. Actívalo en el candado de la barra de direcciones o escribe abajo.');
+    }
+  };
+  rec.onend = () => {
+    if (!inCall) return;
+    if (finalText.trim()) handleUser(finalText.trim());
+    else setTimeout(listen, 300);
+  };
+  try { rec.start(); } catch { setTimeout(listen, 500); }
+}
+
+async function handleUser(text) {
+  if (busy) return;
+  busy = true;
+  try { rec && rec.abort(); } catch {}
+  addMsg('u', text);
+  setState('thinking', 'Madame Claire piensa…');
+  try {
+    const r = await askLLM(text);
+    addMsg('t', r.fr, r.es);
+    setState('speaking', 'Madame Claire habla…');
+    await speak(r.fr);
+  } catch (e) {
+    addMsg('t', '⚠️ ' + e.message);
+    history.pop();
+  }
+  busy = false;
+  if (inCall) { setState('idle', ''); listen(); }
+}
+
+async function startCall() {
+  $('setupErr').textContent = '';
+  if (!$('key').value.trim() && $('provider').value !== 'compat') { $('setupErr').textContent = 'Pega tu clave de API primero.'; return; }
+  ['level', 'mode', 'provider', 'key', 'model', 'url'].forEach(k => setLS(k, $(k).value));
+  // Pedir permiso de micrófono dentro del gesto del usuario
+  if (navigator.mediaDevices?.getUserMedia) {
+    try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); }
+    catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
+  }
+  // Desbloquear la síntesis de voz en móviles
+  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  history = [];
+  $('log').innerHTML = '';
+  $('setup').classList.add('hidden');
+  $('call').classList.remove('hidden');
+  inCall = true; muted = false; startedAt = Date.now();
+  $('mute').textContent = '🎤';
+  await handleUser('Allô ? (El alumno acaba de llamar. Saluda y empieza la sesión.)');
+  // El primer mensaje del usuario es artificial: no lo mostramos
+  const first = $('log').querySelector('.msg.u'); if (first) first.remove();
+}
+
+function hangUp() {
+  if (inCall) markSession((Date.now() - startedAt) / 60000);
+  inCall = false; busy = false;
+  try { rec && rec.abort(); } catch {}
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  $('call').classList.add('hidden');
+  $('setup').classList.remove('hidden');
+}
+
+$('start').onclick = startCall;
+$('hang').onclick = hangUp;
+$('mute').onclick = () => {
+  muted = !muted;
+  $('mute').textContent = muted ? '🔇' : '🎤';
+  if (muted) { try { rec && rec.abort(); } catch {} setState('idle', 'Micrófono en silencio'); }
+  else listen();
+};
+function sendTyped() {
+  const t = $('typed').value.trim();
+  if (!t) return;
+  $('typed').value = '';
+  if (speechSynthesis) speechSynthesis.cancel();
+  handleUser(t);
+}
+$('send').onclick = sendTyped;
+$('typed').onkeydown = e => { if (e.key === 'Enter') sendTyped(); };
+
+loadSettings();
+renderStats();
+</script>
+</body>
+</html>

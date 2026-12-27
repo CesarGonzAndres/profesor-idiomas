@@ -1,0 +1,20 @@
+# Profesor de francés por llamada
+
+Web app estática (un solo `index.html`) para practicar speaking con "Madame Claire". Funciona en Chrome/Edge de Android y de escritorio (el reconocimiento de voz no existe en Firefox: allí se puede escribir).
+
+## Motores
+- **Claude Haiku 5.5** (por defecto, de pago por uso, ~1-2 centavos por sesión de 30 min).
+- **Gemini** (capa gratuita; Google puede usar los datos).
+- **Local** (Ollama / LM Studio en tu PC, gratis).
+
+La clave de API se escribe en la app y se guarda solo en el `localStorage` del navegador. No hay claves en el código.
+
+## Usar un LLM local en el mismo PC
+1. Instala Ollama y descarga el modelo recomendado para una RTX 5070 Ti (16 GB de VRAM): `ollama pull gemma3:12b` (multilingüe, ocupa ~8 GB y deja espacio para la conversación). Alternativa más pesada: `gemma3:27b`, que no cabe entera en 16 GB y será más lenta. Con menos VRAM, usa `gemma3:4b`.
+2. Permite el origen de la web (CORS). Con la web en `https://cesargonzandres.github.io`:
+   - Windows: variable de usuario `OLLAMA_ORIGINS=https://cesargonzandres.github.io`, cierra Ollama desde la bandeja y ábrelo de nuevo.
+   - macOS: `launchctl setenv OLLAMA_ORIGINS "https://cesargonzandres.github.io"` y reinicia Ollama.
+   - Linux: `sudo systemctl edit ollama.service` -> `Environment="OLLAMA_ORIGINS=https://cesargonzandres.github.io"`, luego `daemon-reload` y `restart`.
+   - LM Studio: activa "Enable CORS" en el servidor local.
+3. En la app: motor "Local", URL `http://localhost:11434/v1`, modelo `gemma3:12b` (ya viene por defecto), clave vacía.
+4. Si Chrome pide permiso de "acceso a la red local", acepta. Safari bloquea http desde una página https.
