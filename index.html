@@ -96,6 +96,7 @@ small{color:var(--mute);display:block;margin-top:8px}
         <option value="B2">B2 · Intermedio alto</option>
       </select>
       <div id="path" style="font-size:.85rem;opacity:.8;margin:8px 0 2px"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:.9rem;margin:6px 0"><input type="checkbox" id="actsBox" style="width:auto"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
       <div style="font-size:.75rem;opacity:.6;margin-top:6px">Las llamadas se guardan solo en el PC del profesor, para mejorar las clases.</div>
@@ -139,6 +140,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       <button class="chip" id="cSlow">🐢 Más despacio</button>
       <button class="chip" id="cRep">🔁 Repite</button>
       <button class="chip hidden" id="cSkip">⏭ Siguiente</button>
+      <button class="chip" id="cActs"></button>
     </div>
     <div class="controls">
       <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
@@ -828,8 +830,11 @@ function makeBuild() {
   if (tokens.join(' ') === words.join(' ')) return null;
   return { kind: 'build', target, tokens, say: target };
 }
+const actsOn = () => LS('acts') !== '0';
+function renderActs() { $('actsBox').checked = actsOn(); $('cActs').textContent = actsOn() ? '🎮 Juegos: sí' : '🎮 Juegos: no'; }
+function setActs(on) { setLS('acts', on ? '1' : '0'); renderActs(); logEv('acts_toggle', { on }); if (!on) { document.querySelectorAll('.act:not(.fin) .acth button').forEach(b => b.click()); } }
 function actDue() {
-  return inCall && !lessonActive && !actRunning && callTurns >= 3 && callTurns - lastActTurn >= 4 && Math.random() < 0.75;
+  return actsOn() && inCall && !lessonActive && !actRunning && callTurns >= 3 && callTurns - lastActTurn >= 4 && Math.random() < 0.75;
 }
 function showActivity(act) {
   return new Promise(resolve => {
@@ -1164,6 +1169,8 @@ $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes r
 $('cSkip').onclick = () => lessonKey('skip');
 $('start').onclick = startCall;
 $('hang').onclick = hangUp;
+$('actsBox').onchange = () => setActs($('actsBox').checked);
+$('cActs').onclick = () => setActs(!actsOn());
 $('back').onclick = () => { if (inCall) hangUp(); };
 window.addEventListener('popstate', () => { if (suppressPop) { suppressPop = false; return; } if (inCall) hangUp(); });   // el botón atrás de Android vuelve al inicio
 $('mute').onclick = () => {
@@ -1184,7 +1191,7 @@ $('send').onclick = sendTyped;
 $('typed').onkeydown = e => { if (e.key === 'Enter') sendTyped(); };
 
 loadSettings();
-renderStats(); renderPath();
+renderStats(); renderPath(); renderActs();
 // Precalentar el modelo del PC apenas el alumno toca la pantalla (evita ~10 s en la primera respuesta)
 addEventListener('pointerdown', () => { detectEngine().then(e => { if (e && e.provider === 'service') fetch(e.url.replace(/\/v1\/?$/, '') + '/warm', { method: 'POST' }).catch(() => {}); }).catch(() => {}); }, { once: true });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
