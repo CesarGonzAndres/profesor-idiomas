@@ -1,0 +1,208 @@
+// Servicio del Profesor de idiomas (corre en el PC de Cesar).
+// - Responde con Ollama (gratis) y usa OpenCode solo si Ollama falla.
+// - Solo acepta a quien entre con Google y sea el correo permitido.
+// - Se publica con un túnel HTTPS gratuito (cloudflared) y anuncia su dirección firmada.
+// - Las claves y el correo permitido viven en %APPDATA%\profesor-idiomas, nunca en el repositorio.
+// Sin dependencias: Node 18+.
+'use strict';
+const http = require('http'), https = require('https'), fs = require('fs'), os = require('os'), path = require('path');
+const crypto = require('crypto'), { spawn } = require('child_process');
+
+const DIR = process.env.PI_DIR || path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'profesor-idiomas');
+fs.mkdirSync(DIR, { recursive: true });
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')); } catch { return d; } };
+const writeJSON = (f, v) => fs.writeFileSync(path.join(DIR, f), JSON.stringify(v, null, 2));
+
+// ---------- Configuración ----------
+const cfgPath = path.join(DIR, 'config.json');
+if (!fs.existsSync(cfgPath)) {
+  writeJSON('config.json', { allowedEmail: 'tu-correo@gmail.com', googleClientId: 'PEGA-AQUI-EL-CLIENT-ID.apps.googleusercontent.com', ntfyTopic: 'pega-el-tema-de-la-app' });
+  console.log(`Creé ${cfgPath}. Complétalo (correo permitido, Client ID de Google y tema) y vuelve a ejecutar.`);
+  process.exit(1);
+}
+const cfg = Object.assign({
+  port: 8787, allowedOrigin: 'https://cesargonzandres.github.io',
+  ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
+  opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
+  opencodeDailyCap: 300, dailyCap: 3000, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true,
+  certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
+}, readJSON('config.json', {}));
+const allowedEmail = String(cfg.allowedEmail).toLowerCase();
+
+const secretPath = path.join(DIR, 'secret.key');
+if (!fs.existsSync(secretPath)) fs.writeFileSync(secretPath, crypto.randomBytes(32).toString('hex'));
+const SECRET = fs.readFileSync(secretPath, 'utf8').trim();
+
+// Clave de firma para anunciar la dirección del túnel (la parte pública va en la app)
+let signing = readJSON('signing.json', null);
+if (!signing) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  signing = { private: privateKey.export({ format: 'jwk' }), public: publicKey.export({ format: 'jwk' }) };
+  writeJSON('signing.json', signing);
+}
+writeJSON('public-key.json', { kty: 'EC', crv: 'P-256', x: signing.public.x, y: signing.public.y });
+const signKey = crypto.createPrivateKey({ key: signing.private, format: 'jwk' });
+const sign = data => crypto.sign('sha256', Buffer.from(data), { key: signKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+
+const opencodeKey = () => (process.env.OPENCODE_API_KEY || (() => { try { return fs.readFileSync(path.join(DIR, 'opencode.key'), 'utf8'); } catch { return ''; } })()).trim();
+
+// ---------- Uso diario ----------
+let usage = readJSON('usage.json', { date: '', total: 0, opencode: 0 });
+function bumpUsage(kind) {
+  const d = new Date().toISOString().slice(0, 10);
+  if (usage.date !== d) usage = { date: d, total: 0, opencode: 0 };
+  if (kind) { usage.total++; if (kind === 'opencode') usage.opencode++; writeJSON('usage.json', usage); }
+  return usage;
+}
+
+// ---------- Utilidades ----------
+const b64uJSON = s => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+function request(urlStr, { method = 'GET', headers = {}, body, timeout = 90000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr), lib = u.protocol === 'http:' ? http : https;
+    const req = lib.request(u, { method, headers: { ...headers, ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) }, timeout }, r => {
+      const chunks = []; r.on('data', c => chunks.push(c)); r.on('end', () => resolve({ status: r.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
+    if (body) req.write(body); req.end();
+  });
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks = [];
+    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('too_large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8'))); req.on('error', reject);
+  });
+}
+const hits = new Map();
+function limited(key, max) {
+  const now = Date.now(), arr = (hits.get(key) || []).filter(t => now - t < 60000);
+  if (arr.length >= max) { hits.set(key, arr); return true; }
+  arr.push(now); hits.set(key, arr); return false;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some(t => now - t < 60000)) hits.delete(k); }, 60000).unref();
+
+// ---------- Google ----------
+let certs = { at: 0, keys: [] };
+async function googleKeys() {
+  if (certs.keys.length && Date.now() - certs.at < 3600e3) return certs.keys;
+  const r = await request(cfg.certsUrl, { timeout: 10000 });
+  certs = { at: Date.now(), keys: JSON.parse(r.text).keys || [] };
+  return certs.keys;
+}
+async function verifyGoogle(idToken) {
+  const [h, p, s] = String(idToken).split('.');
+  if (!h || !p || !s) throw new Error('formato');
+  const header = b64uJSON(h), payload = b64uJSON(p);
+  const jwk = (await googleKeys()).find(k => k.kid === header.kid);
+  if (header.alg !== 'RS256' || !jwk) throw new Error('clave');
+  if (!crypto.verify('RSA-SHA256', Buffer.from(h + '.' + p), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s, 'base64url'))) throw new Error('firma');
+  if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) throw new Error('iss');
+  if (payload.aud !== cfg.googleClientId) throw new Error('aud');
+  if (payload.exp * 1000 < Date.now()) throw new Error('expirado');
+  if (payload.email_verified !== true && payload.email_verified !== 'true') throw new Error('correo sin verificar');
+  if (String(payload.email).toLowerCase() !== allowedEmail) throw new Error('correo no permitido');
+  return payload.email;
+}
+function makeSession(email) {
+  const body = Buffer.from(JSON.stringify({ e: email, x: Date.now() + cfg.sessionDays * 864e5 })).toString('base64url');
+  return 'v1.' + body + '.' + crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
+}
+function checkSession(tok) {
+  const [v, body, mac] = String(tok || '').split('.');
+  if (v !== 'v1' || !body || !mac) return false;
+  const good = crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
+  if (mac.length !== good.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(good))) return false;
+  const p = b64uJSON(body);
+  return p.x > Date.now() && String(p.e).toLowerCase() === allowedEmail;
+}
+
+// ---------- Conversación ----------
+let inflight = 0;
+function cleanBody(raw) {
+  const b = JSON.parse(raw);
+  if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 40) throw new Error('mensajes');
+  const messages = b.messages.map(m => {
+    if (!['system', 'user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 8000) throw new Error('mensaje');
+    return { role: m.role, content: m.content };
+  });
+  return { messages, max_tokens: Math.min(Number(b.max_tokens) || 400, 500), stream: false };
+}
+async function chat(clean) {
+  const post = (url, model, headers) => request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...clean, model }), timeout: 90000 });
+  try {
+    const r = await post(cfg.ollamaUrl, cfg.ollamaModel, {});
+    if (r.status < 500 && r.status !== 404 && r.status !== 429) { bumpUsage('ollama'); return { ...r, engine: 'ollama' }; }
+    log('Ollama respondió', r.status);
+  } catch (e) { log('Ollama falló:', e.message); }
+  const key = opencodeKey(), u = bumpUsage();
+  if (key && u.opencode < cfg.opencodeDailyCap) {
+    try { const r = await post(cfg.opencodeUrl, cfg.opencodeModel, { authorization: 'Bearer ' + key }); bumpUsage('opencode'); return { ...r, engine: 'opencode' }; }
+    catch (e) { log('OpenCode falló:', e.message); }
+  }
+  return { status: 503, text: JSON.stringify({ error: { message: 'El profesor no está disponible ahora mismo (el modelo del PC no responde).' } }), engine: 'none' };
+}
+
+// ---------- Servidor HTTP ----------
+const PORT = Number(process.env.PORT || cfg.port);
+const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
+
+const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin;
+  const send = (status, obj, extra = {}) => { res.writeHead(status, { ...cors(origin), 'content-type': 'application/json', ...extra }); res.end(typeof obj === 'string' ? obj : JSON.stringify(obj)); };
+  try {
+    if (origin !== cfg.allowedOrigin) { res.writeHead(403); return res.end(); }
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors(origin)); return res.end(); }
+    const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
+    const url = req.url.split('?')[0];
+
+    if (req.method === 'GET' && url === '/health') return send(200, { ok: true });
+
+    if (req.method === 'POST' && url === '/auth/google') {
+      if (limited('auth:' + ip, 10)) return send(429, { error: { message: 'Demasiados intentos' } });
+      try {
+        const email = await verifyGoogle(JSON.parse(await readBody(req, 8000)).credential);
+        return send(200, { session: makeSession(email), email });
+      } catch (e) { log('Login rechazado:', e.message); return send(401, { error: { message: 'Cuenta no autorizada' } }); }
+    }
+
+    if (req.method === 'POST' && url === '/v1/chat/completions') {
+      if (!checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
+      if (limited('chat:' + ip, cfg.perIpPerMinute)) return send(429, { error: { message: 'Vas muy rápido, espera un momento' } });
+      if (bumpUsage().total >= cfg.dailyCap) return send(429, { error: { message: 'Se alcanzó el tope diario de uso' } });
+      if (inflight >= cfg.maxConcurrent) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
+      let clean; try { clean = cleanBody(await readBody(req, 100000)); } catch (e) { return send(400, { error: { message: 'Petición no válida' } }); }
+      inflight++;
+      try { const r = await chat(clean); return send(r.status, r.text, { 'x-engine': r.engine }); }
+      finally { inflight--; }
+    }
+    send(404, { error: { message: 'No existe' } });
+  } catch (e) { log('Error:', e.message); if (!res.headersSent) send(500, { error: { message: 'Error interno' } }); }
+});
+server.listen(PORT, '127.0.0.1', () => {
+  log(`Servicio listo en http://127.0.0.1:${PORT} · correo permitido: ${allowedEmail} · datos en ${DIR}`);
+  log('Clave pública de firma (va en la app):', JSON.stringify(JSON.parse(fs.readFileSync(path.join(DIR, 'public-key.json'), 'utf8'))));
+  if (cfg.tunnel) startTunnel();
+});
+
+// ---------- Túnel y anuncio de la dirección ----------
+let tunnelUrl = '';
+async function announce() {
+  if (!tunnelUrl || !cfg.ntfyTopic) return;
+  const ts = Date.now();
+  try { await request('https://ntfy.sh/' + encodeURIComponent(cfg.ntfyTopic), { method: 'POST', body: JSON.stringify({ url: tunnelUrl, ts, sig: sign(tunnelUrl + '|' + ts) }), timeout: 15000 }); }
+  catch (e) { log('No pude anunciar la dirección:', e.message); }
+}
+function startTunnel() {
+  let c;
+  const retry = ms => { tunnelUrl = ''; setTimeout(startTunnel, ms); };
+  try { c = spawn(cfg.cloudflaredPath || 'cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true }); }
+  catch (e) { log('No pude iniciar cloudflared:', e.message); return retry(60000); }
+  const onData = d => { const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(d.toString()); if (m && m[0] !== tunnelUrl) { tunnelUrl = m[0]; log('Túnel:', tunnelUrl); announce(); } };
+  c.stdout.on('data', onData); c.stderr.on('data', onData);
+  let done = false;
+  c.on('error', e => { if (done) return; done = true; log('cloudflared:', e.message); retry(60000); });
+  c.on('exit', () => { if (done) return; done = true; log('cloudflared se cerró; reintento'); retry(5000); });
+}
+setInterval(announce, 4 * 60 * 1000).unref();

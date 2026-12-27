@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213d">
 <link rel="manifest" href="manifest.webmanifest">
+<script src="config.js"></script>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -75,6 +76,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       </select>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
+      <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
       <div id="advanced" class="hidden">
       <label for="mode">Tipo de práctica</label>
       <select id="mode">
@@ -88,7 +90,6 @@ small{color:var(--mute);display:block;margin-top:8px}
         <option value="compat">Local (Ollama, LM Studio…) · gratis</option>
         <option value="anthropic">Claude (Anthropic) · de pago por uso</option>
         <option value="gemini">Gemini (Google) · tiene capa gratuita</option>
-        <option value="opencode">OpenCode (vía proxy local en tu PC)</option>
       </select>
       <div id="urlRow" class="hidden"><label for="url">URL base (termina en /v1)</label>
       <input type="text" id="url" placeholder="http://localhost:11434/v1">
@@ -187,7 +188,7 @@ function loadSettings() {
   renderTitle();
 }
 $('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
-function syncProvider() { const local = ['compat', 'opencode'].includes($('provider').value);
+function syncProvider() { const local = ['compat'].includes($('provider').value);
   $('urlRow').classList.toggle('hidden', !local);
   $('urlTest').classList.toggle('hidden', !local); }
 $('provider').onchange = () => { loadProviderFields(); syncProvider(); };
@@ -223,6 +224,57 @@ let sessionSummary = '', summarizing = null;
 // ---------- Elección automática del motor ----------
 let engine = null;
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function healthy(url) { try { return (await withTimeout(fetch(url + '/health'), 5000)).ok; } catch { return false; } }
+// Busca el servicio: primero en este equipo, luego la última dirección conocida, y al final la anunciada (firmada) por el PC
+async function findService() {
+  if (await healthy('http://127.0.0.1:8787')) return 'http://127.0.0.1:8787';
+  const last = LS('serviceUrl');
+  if (last && await healthy(last)) return last;
+  const c = window.PI_CONFIG || {};
+  if (!c.ntfyTopic || !c.announceKey || !crypto.subtle) return null;
+  try {
+    const r = await withTimeout(fetch(`https://ntfy.sh/${c.ntfyTopic}/json?poll=1&since=20m`), 8000);
+    const msgs = (await r.text()).trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.event === 'message').reverse();
+    const key = await crypto.subtle.importKey('jwk', c.announceKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    for (const m of msgs) {
+      try {
+        const a = JSON.parse(m.message);
+        if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(a.url) || Date.now() - a.ts > 15 * 60e3) continue;
+        const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, b64uBytes(a.sig), new TextEncoder().encode(a.url + '|' + a.ts));
+        if (ok && await healthy(a.url)) { setLS('serviceUrl', a.url); return a.url; }
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+// Inicio de sesión con Google (una sola vez; la sesión dura semanas)
+function showLogin(url) {
+  const cid = (window.PI_CONFIG || {}).googleClientId;
+  if (!cid) { $('setupErr').textContent = 'Falta configurar el inicio de sesión con Google.'; return; }
+  $('loginBox').classList.remove('hidden');
+  const init = () => {
+    google.accounts.id.initialize({
+      client_id: cid, auto_select: false,
+      callback: async resp => {
+        try {
+          const r = await fetch(url + '/auth/google', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credential: resp.credential }) });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error?.message || 'No autorizado');
+          setLS('session', j.session); $('loginBox').classList.add('hidden'); startCall();
+        } catch (e) { $('setupErr').textContent = 'No pude entrar: ' + e.message; }
+      }
+    });
+    $('gbtn').innerHTML = '';
+    google.accounts.id.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', text: 'signin_with', locale: 'es' });
+  };
+  if (window.google?.accounts?.id) return init();
+  const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = init;
+  sc.onerror = () => { $('setupErr').textContent = 'No pude cargar el inicio de sesión de Google.'; };
+  document.head.appendChild(sc);
+}
+
 async function detectEngine() {
   const chosen = $('provider').value;
   if (chosen !== 'auto') return { provider: chosen, key: $('key').value.trim(), model: $('model').value.trim(), url: $('url').value.trim() };
@@ -235,17 +287,19 @@ async function detectEngine() {
       if (model) return { provider: 'compat', key: '', model, url: 'http://localhost:11434/v1' };
     }
   } catch {}
-  // 2) Proxy local de OpenCode (la clave vive en el PC, no aquí)
-  try {
-    await withTimeout(fetch('http://127.0.0.1:8787/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }), 2000);
-    return { provider: 'opencode', key: '', model: 'claude-haiku-5-5', url: 'http://127.0.0.1:8787/v1' };
-  } catch {}
+  // 2) Servicio del PC (en este mismo equipo o a través de internet), protegido con Google
+  const svc = await findService();
+  if (svc) {
+    const session = LS('session');
+    if (session) return { provider: 'service', key: session, model: 'auto', url: svc + '/v1' };
+    return { needLogin: true, url: svc };
+  }
   // 3) Una clave guardada antes en este navegador (avanzado)
   for (const p of ['anthropic', 'gemini']) {
     const k = LS('key_' + p);
     if (k) return { provider: p, key: k, model: LS('model_' + p) || DEFAULT_MODEL[p], url: '' };
   }
-  return null;
+  return { sleeping: !!(window.PI_CONFIG && window.PI_CONFIG.announceKey) };
 }
 
 // Llamada genérica al motor elegido. Devuelve el texto crudo.
@@ -261,13 +315,14 @@ async function callLLM(system, msgs, maxTokens = 400, json = true) {
     if (!r.ok) throw new Error(j.error?.message || r.statusText);
     return j.content.map(c => c.text || '').join('');
   }
-  if (provider === 'compat' || provider === 'opencode') {
+  if (provider === 'compat' || provider === 'service') {
     const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(key && provider === 'compat' ? { authorization: 'Bearer ' + key } : {}) },
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
     });
     const j = await r.json();
+    if (r.status === 401 && provider === 'service') { setLS('session', ''); throw new Error('Tu sesión venció. Toca Colgar y vuelve a iniciar la llamada para entrar con Google.'); }
     if (!r.ok) throw new Error(j.error?.message || r.statusText);
     return j.choices?.[0]?.message?.content || '';
   }
@@ -438,7 +493,9 @@ async function startCall() {
   $('start').disabled = true; $('setupErr').textContent = 'Conectando…';
   engine = await detectEngine();
   $('start').disabled = false;
-  if (!engine) { $('setupErr').textContent = 'Todavía no hay un motor de IA disponible en este dispositivo. Desde tu PC funciona con Ollama encendido; en el celular lo estamos preparando.'; return; }
+  if (engine.needLogin) { $('setupErr').textContent = ''; const u = engine.url; engine = null; return showLogin(u); }
+  if (engine.sleeping) { engine = null; $('setupErr').textContent = '😴 El profesor está dormido: el PC está apagado o sin internet. Inténtalo más tarde.'; return; }
+  if (engine.sleeping === false) { engine = null; $('setupErr').textContent = 'Todavía no hay un motor de IA disponible en este dispositivo.'; return; }
   $('setupErr').textContent = '';
   ['lang', 'level', 'mode', 'provider'].forEach(k => setLS(k, $(k).value));
   FIELDS.forEach(saveField);
@@ -472,10 +529,7 @@ $('test').onclick = async () => {
   const out = $('testOut'); out.textContent = 'Probando…'; out.style.color = '';
   try {
     const base = $('url').value.trim().replace(/\/$/, '');
-    if ($('provider').value === 'opencode') {
-      // Cualquier respuesta HTTP (aunque sea 400/500 por falta de clave) prueba que el proxy y el CORS funcionan
-      await fetch(base + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    } else {
+    {
       const r = await fetch(base + '/models');
       if (!r.ok) throw new Error('HTTP ' + r.status);
     }
