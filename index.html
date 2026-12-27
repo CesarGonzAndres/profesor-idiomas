@@ -90,6 +90,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       <label for="model">Modelo</label>
       <input type="text" id="model">
       <small>La clave se guarda solo en este navegador (localStorage) y se envía directamente al proveedor. No hay servidor intermedio ni clave en el código.</small>
+      <div id="urlTest" class="hidden"><button class="icon" id="test" type="button" style="margin-top:10px">🔌 Probar conexión</button> <span id="testOut" style="font-size:.85rem"></span></div>
       <button class="primary" id="start">📞 Llamar a la profesora</button>
       <div class="err" id="setupErr"></div>
     </div>
@@ -179,7 +180,9 @@ function loadSettings() {
   renderTitle();
 }
 $('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
-function syncProvider() { $('urlRow').classList.toggle('hidden', !['compat', 'opencode'].includes($('provider').value)); }
+function syncProvider() { const local = ['compat', 'opencode'].includes($('provider').value);
+  $('urlRow').classList.toggle('hidden', !local);
+  $('urlTest').classList.toggle('hidden', !local); }
 $('provider').onchange = () => { loadProviderFields(); syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); };
 
@@ -426,6 +429,17 @@ function hangUp() {
   $('setup').classList.remove('hidden');
 }
 
+$('test').onclick = async () => {
+  const out = $('testOut'); out.textContent = 'Probando…'; out.style.color = '';
+  try {
+    const base = $('url').value.trim().replace(/\/$/, '');
+    const r = await fetch(base + ($('provider').value === 'opencode' ? '/v1/chat/completions'.replace('/v1', '') : '/models'), $('provider').value === 'opencode' ? { method: 'OPTIONS' } : {});
+    if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+    out.textContent = '✅ Conexión correcta'; out.style.color = 'var(--ok)';
+  } catch (e) {
+    out.textContent = '❌ No conecta (' + e.message + '). Revisa que el servidor esté encendido, la URL y el permiso CORS.'; out.style.color = 'var(--bad)';
+  }
+};
 $('start').onclick = startCall;
 $('hang').onclick = hangUp;
 $('mute').onclick = () => {
