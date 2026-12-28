@@ -25,6 +25,7 @@ label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
 select,textarea,input[type=text],input[type=password]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit}
 .primary{background:var(--acc);color:#14213d;font-weight:700;border-radius:14px;padding:14px 18px;width:100%;margin-top:14px}
 .hidden{display:none!important}
+.replay{margin-top:8px}.replay button{background:#14213d;border:1px solid #3a4c7d;border-radius:8px;padding:6px 11px;margin:4px 4px 0 0}
 small{color:var(--mute);display:block;margin-top:8px}
 #setup{flex:1;min-height:0;overflow-y:auto}
 #call{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -318,6 +319,18 @@ function observe(text, r, notUnderstood) {
   if ((d.down >= 2 || (d.n >= 4 && d.ema <= d.lv - 0.8)) && d.lv > 0) return setLevel(d, d.lv - 1, `Vamos un poco más tranquilos (${LV[d.lv - 1]}). Así se aprende mejor.`, notUnderstood ? 'no entendió' : `respuestas flojas (promedio ${d.ema.toFixed(1)})`);
   saveDet(d); renderStats();
 }
+function replayButtons(el) {
+  const cur = CURRICULUM[$('lang').value], done = cur ? Math.min(a0Done(), cur.length) : 0;
+  if (!done) return;
+  const box = document.createElement('div'); box.className = 'replay';
+  box.append('Repetir una lección: ');
+  for (let i = 0; i < done; i++) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = i + 1; b.title = cur[i].topic; b.setAttribute('aria-label', `Repetir la lección ${i + 1}: ${cur[i].topic}`);
+    b.onclick = () => { replayNext = i; startCall(); };
+    box.appendChild(b);
+  }
+  el.appendChild(box);
+}
 function renderPath() {
   const el = $('path'); if (!el) return;
   const lang = $('lang').value, d = detState(), cur = CURRICULUM[lang];
@@ -327,6 +340,7 @@ function renderPath() {
   } else {
     el.textContent = `Nivel actual: ${LV[d.lv]} ${LV.map((l, i) => i === d.lv ? '●' : '○').join('')}` + (d.from !== LV[d.lv] ? ` · empezaste en ${d.from}` : '') + ' · el profesor lo ajusta mientras hablas';
   }
+  replayButtons(el);
 }
 
 let learnedNow = [];
@@ -355,6 +369,8 @@ ${['A0', 'A1'].includes(level) ? `- Es principiante: dale siempre la respuesta m
 - Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
 
 CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el más importante o el que se repite). Normalmente con una reformulación natural: repite bien lo que dijo, integrado en tu respuesta, sin parar la charla. Si repite el mismo error o te pide una explicación, explícalo en español en 1-2 frases con un ejemplo (campo "ex") y pídele que lo diga bien. El texto del alumno viene de reconocimiento de voz: ignora puntuación y errores de transcripción evidentes; si la frase parece cortada, invítalo a seguir en vez de contestar.
+
+CUANDO NO SE ACUERDA (dice que no se acuerda, que no sabe cómo decirlo, se queda callado o falla dos veces): NO insistas ni preguntes «¿te acuerdas?». Dale una pista; si sigue sin salir, dile la respuesta, repítanla juntos y vuelve a usarla más adelante. Si le pasa varias veces seguidas, propón tú repasar en vez de seguir preguntando. Si al volver quiere repasar, vuelve a enseñar antes de preguntar.
 
 CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunta en español o responde algo que no tiene sentido): NO repitas lo mismo. 1) Explícalo en español con otras palabras y un ejemplo breve ("ex", "ex_pos":"before"). 2) Di la frase en ${lg.name} más simple y corta. 3) Pregunta algo muy fácil. Si pide una traducción, dásela en "ex".
 
@@ -1271,6 +1287,7 @@ const A0_INTRO = {
   en: 'En inglés casi nada se pronuncia como se escribe. No lo leas: escucha e imita.'
 };
 const a0Done = () => Number(LS('a0_' + $('lang').value) || 0);
+let replayNext = null;
 const lessonAvailable = () => curLevel() === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
 
 // Sirve para cualquier escritura (también chino y japonés): quita acentos y signos
@@ -1294,7 +1311,7 @@ const PRAISE = ['¡Muy bien!', '¡Perfecto!', '¡Eso es!', '¡Qué bien suena!',
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 
 // Escucha una sola respuesta corta. Devuelve la lista de transcripciones posibles ([] si no hablaste, null si no hay micrófono).
-function listenOnce(maxMs = 9000) {
+function listenOnce(maxMs = 9000, lang) {
   return new Promise(res => {
     if (!canHear() || muted) return res(null);
     const r = rec = newRec(); let out = [], done = false;
@@ -1302,7 +1319,7 @@ function listenOnce(maxMs = 9000) {
     let tm, waited = 0;
     const limit = () => { if (r.pc && r.busyNow() && waited < 15000) { waited += 1000; tm = setTimeout(limit, 1000); } else fin(out); };   // no cortar a media frase
     tm = setTimeout(limit, maxMs);
-    r.lang = L().tts; r.interimResults = false; r.maxAlternatives = 4;
+    r.lang = lang || L().tts; r.interimResults = false; r.maxAlternatives = 4;
     r.onresult = e => { for (const x of e.results) for (let i = 0; i < x.length; i++) out.push(x[i].transcript); };
     r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') fin(null); else if (e.error === 'pc-stt') sttBroken(); };
     r.onend = () => fin(out);
@@ -1312,85 +1329,193 @@ function listenOnce(maxMs = 9000) {
 function say(frText, esText) { addMsg('t', frText, esText); }
 
 let currentItem = null;
-async function teachItem(it, quiz) {
-  const t0 = Date.now(), res = await teachItem0(it, quiz);
+// Memoria del alumno por idioma, frase por frase: cuántas veces le salió (ok), no le salió (mal), cuánto le cuesta (dif) y cuándo la vio.
+// Sirve para ordenar los repasos y queda lista para que la use el profesor con IA. Cada intento va además al registro del PC.
+const memory = () => { try { return JSON.parse(LS('mem_' + $('lang').value) || '{}'); } catch { return {}; } };
+function remember(it, res) {
+  if (res !== 'ok' && res !== 'helped' && res !== 'fail' && res !== 'learned') return;
+  const m = memory(), x = m[it.t] || (m[it.t] = { es: it.es, ok: 0, mal: 0, dif: 0, visto: '' });
+  if (res === 'ok') { x.ok++; x.dif = Math.max(0, x.dif - 1); }
+  if (res === 'fail') { x.mal++; x.dif = Math.min(6, x.dif + 2); }
+  x.visto = today();
+  setLS('mem_' + $('lang').value, JSON.stringify(m));
+}
+// Pista que se puede oír: la primera palabra con la voz nativa, o la primera letra dicha en español
+function cueOf(it) {
+  const clean = it.t.replace(/[…?？!！。，,]/g, ' ').trim();
+  if (['zh', 'ja'].includes($('lang').value)) return clean.length >= 3 ? { native: clean.slice(0, clean.length >= 5 ? 2 : 1) } : { es: `Empieza sonando como la que está escrita en pantalla.`, show: (it.rd || it.pron).slice(0, 2) };
+  const words = clean.split(/\s+/);
+  return words.length > 1 ? { native: words[0] } : { es: `Empieza con la letra ${clean[0].toUpperCase()}.`, show: clean.slice(0, 2) };
+}
+async function sayNativeSlow(text) { const sv = slowMode; slowMode = true; await speak(text); slowMode = sv; }
+// Intentar recordar una frase SIN interrogar: si no sale, pista; si tampoco, la respuesta y se repite juntos
+async function recallItem(it) {
+  currentItem = it; lessonCmd = null;
+  say('¿Cómo se dice…?', it.es);
+  await sayEs(`¿Cómo se dice: ${it.es}? Si no te sale, te ayudo.`);
+  for (let tries = 0; tries < 2; tries++) {
+    alive(); lessonCmd = null;
+    setState('listening', `Dilo en ${L().name}, o di «no me acuerdo»`);
+    const heard = await listenOnce(9000); alive();
+    if (lessonCmd === 'skip') return 'skip';
+    if (heard === null) return 'nomic';
+    if (heard.length) addMsg('u', heard[0]);
+    if (matches(heard, it)) { await sayEs(pick(PRAISE)); alive(); return tries ? 'helped' : 'ok'; }
+    if (lessonCmd === 'explain' || tries) break;
+    const cue = cueOf(it);
+    addMsg('t', `💡 Pista: ${cue.native || cue.show}…`);
+    await sayEs('Tranquilo, te doy una pista.'); alive();
+    if (cue.native) await sayNativeSlow(cue.native); else await sayEs(cue.es);
+  }
+  alive(); lessonCmd = null;
+  say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es} · se pronuncia «${it.pron}»`);
+  await sayEs('No pasa nada. Se dice así.'); alive(); await sayNativeSlow(it.t); alive();
+  await sayEs('Dila conmigo.'); alive(); await speak(it.t); alive();
+  setState('listening', 'Repite: ' + it.t + '  (' + (it.rd || it.pron) + ')');
+  const again = await listenOnce(8000); alive();
+  if (again && again.length) addMsg('u', again[0]);
+  await sayEs(again && matches(again, it) ? pick(PRAISE) : 'Bien. La volvemos a ver en un rato.'); alive();
+  return 'fail';
+}
+// Preguntar qué quiere hacer: se contesta hablando en español o tocando. Nunca decide por el alumno.
+const SAY_REVIEW = /rep[aá]s|recordar|refrescar|otra vez|no (me )?(acuerdo|recuerdo)|olvid/i;
+const SAY_NEXT = /seg[uú]|sigue|sigamos|continu|nueva|siguiente|avanz|adelante/i;
+const SAY_STOP = /par(a|ar|emos)\b|termin|dej(a|ar|emos|émoslo)|basta|ya est[aá]|colg|ahora no|hasta (aqu[ií]|luego)/i;
+const CHOICES = { review: ['🔁 Repasar', SAY_REVIEW], next: ['➡️ Seguir', SAY_NEXT], stop: ['⏹ Dejarlo aquí', SAY_STOP] };
+async function choose(question, keys) {
+  alive();
+  let picked = null, wake = null;
+  const d = document.createElement('div'); d.className = 'msg t act choice';
+  const q = document.createElement('div'); q.className = 'q'; q.textContent = question;
+  const box = document.createElement('div'); box.className = 'opts';
+  for (const k of keys) {
+    const b = document.createElement('button'); b.textContent = CHOICES[k][0]; b.dataset.k = k;
+    b.onclick = () => { if (picked) return; picked = k; stopSpeech(); if (rec) try { rec.abort(); } catch {} wake && wake(); };
+    box.appendChild(b);
+  }
+  d.append(q, box); $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight;
+  const hint = 'Puedes decir ' + keys.map(k => ({ review: '«repasar»', next: '«seguir»', stop: '«parar»' }[k])).join(' o ') + '.';
+  for (let n = 0; !picked; n++) {
+    if (n % 3 === 0) { setState('speaking', 'El profesor pregunta…'); await sayEs(`${question} ${hint}`); alive(); }
+    if (picked) break;
+    setState('listening', hint);
+    const heard = await listenOnce(9000, 'es-US'); alive();
+    if (picked) break;
+    if (heard === null) { setState('idle', 'Toca una opción'); await new Promise(r => { wake = r; setTimeout(r, 2000); }); alive(); continue; }
+    const t = heard.join(' ');
+    if (t) picked = keys.find(k => CHOICES[k][1].test(t)) || null;
+  }
+  box.querySelectorAll('button').forEach(b => { b.disabled = true; if (b.dataset.k === picked) b.classList.add('ok'); });
+  logEv('choice', { picked }); return picked;
+}
+// Repaso: primero vuelve a enseñar (oír, significado, repetir) y recién después se intenta recordar
+async function teachAndRecall(items) {
+  const again = []; let missed = 0;
+  for (let i = 0; i < items.length; i += 3) {
+    const group = items.slice(i, i + 3);
+    for (const it of group) { alive(); await teachItem(it, false, true); }
+    alive(); await sayEs('Ahora inténtalo tú. Yo te ayudo.'); alive();
+    for (const it of group) {
+      const r = await teachItem(it, true); alive();
+      if (r === 'fail') { again.push(it); missed++; } else missed = 0;
+      if (missed >= 3) {   // se le está haciendo cuesta arriba: mejor volver a escucharlas
+        missed = 0;
+        if (await choose('Estas frases todavía cuestan, y es normal. ¿Las escuchamos otra vez con calma o seguimos?', ['review', 'next']) === 'review') for (const x of again.splice(0)) { alive(); await teachItem(x, false, true); }
+      }
+    }
+  }
+  if (again.length) { alive(); await sayEs('Una última vuelta a las que más costaron.'); for (const it of again) { alive(); await teachItem(it, false, true); } }
+}
+function reviewItems(lang, done, current) {
+  const all = [...CURRICULUM[lang].slice(0, done).flatMap(l => l.items), ...current], m = memory(), dif = i => m[i.t]?.dif || 0;
+  const hard = all.filter(dif).sort((a, b) => dif(b) - dif(a)).slice(0, 4);
+  const recent = current.length ? current : (done ? CURRICULUM[lang][done - 1].items : []);
+  return [...new Set([...hard, ...shuffle(recent)])].slice(0, 6);
+}
+
+async function teachItem(it, quiz, review) {
+  const t0 = Date.now(), res = quiz ? await recallItem(it) : await teachItem0(it, review);
+  remember(it, !quiz && res === 'ok' ? 'learned' : res);
   logEv('lesson_item', { t: it.t, quiz, res, ms: Date.now() - t0 });
   return res;
 }
-async function teachItem0(it, quiz) {
+async function teachItem0(it, review) {
   currentItem = it; let silentTries = 0;
   const rounds = ['zh', 'ja'].includes($('lang').value) && it.t.replace(/[^\p{L}]/gu, '').length <= 2 ? 2 : 3;   // una sílaba suelta se reconoce mal: menos insistencia
   for (let round = 0; round < rounds; round++) {
     alive();
     lessonCmd = null;
-    const slow = slowMode || round > 0;
-    if (round === 0 && !quiz) {
+    if (round === 0) {
       say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es} · se pronuncia «${it.pron}»`);
       setState('speaking', 'Escucha…');
       await sayEs('Escucha.'); alive();
-      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();   // voz nativa: primero lenta
+      await sayNativeSlow(it.t); alive();   // voz nativa: primero lenta
       await sayEs(`Significa: ${it.es}.`); alive();
       await speak(it.t); alive();   // y después normal
       await sayEs('Ahora repite tú.'); alive();
-    } else if (round > 0) {
+    } else {
       await sayEs(round === 1 ? 'Casi. Escucha otra vez.' : 'Una vez más, tú puedes.'); alive();
-      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();
+      await sayNativeSlow(it.t); alive();
       await sayEs('Repite.'); alive();
     }
-    setState('listening', quiz ? `Dilo en ${L().name}…` : 'Repite: ' + it.t + '  (' + (it.rd || it.pron) + ')');
-    const heard = lessonCmd ? [] : await listenOnce(quiz ? 12000 : 9000); alive();
+    setState('listening', 'Repite: ' + it.t + '  (' + (it.rd || it.pron) + ')');
+    const heard = lessonCmd ? [] : await listenOnce(9000); alive();
     if (lessonCmd === 'skip') return 'skip';
     if (lessonCmd === 'repeat') { round = -1; continue; }
-    if (lessonCmd === 'explain') { await sayEs(`Significa: ${it.es}. Escúchalo despacio.`); alive(); const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive(); round = -1; continue; }
+    if (lessonCmd === 'explain') { await sayEs(`Significa: ${it.es}. Escúchalo despacio.`); alive(); await sayNativeSlow(it.t); alive(); round = -1; continue; }
     if (heard === null) return 'nomic';
     if (heard.length) addMsg('u', heard[0]);
-    if (!quiz && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
-    else if (!quiz && !heard.length) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 3) return 'fail'; continue; }
+    // Saltar de nivel solo en la primera lección: al repasar, una frase larga suele ser español («no me acuerdo de…»)
+    if (!review && a0Done() === 0 && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
+    if (!heard.length) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 2) return 'fail'; continue; }
     if (matches(heard, it)) { await sayEs(pick(PRAISE)); alive(); return 'ok'; }
-    if (quiz) { await sayEs('Se dice:'); alive(); await speak(it.t); alive(); return 'fail'; }
   }
-  await sayEs('No pasa nada, lo repasamos al final.'); alive();
+  await sayEs('No pasa nada, lo repasamos después.'); alive();
   return 'fail';
 }
 
-async function runLesson() {
-  const idx = a0Done(), les = CURRICULUM[$('lang').value][idx];
+async function runLesson(replay = null) {
+  const idx = replay ?? a0Done(), les = CURRICULUM[$('lang').value][idx], saving = replay === null;
   lessonActive = true; busy = true; learnedNow = [];
   $('cSkip').classList.remove('hidden');
   try {
     const pk = 'a0p_' + $('lang').value; let pr = null; try { pr = JSON.parse(LS(pk) || 'null'); } catch {}
-    const startAt = pr && pr.les === idx ? Math.min(pr.n, les.items.length) : 0;
-    addMsg('t', `Lección ${idx + 1}: ${les.topic}`);
-    if (startAt > 0) { learnedNow = les.items.slice(0, startAt).map(i => i.t); await sayEs(`Retomamos tu lección ${idx + 1}, ${les.topic}, donde la dejamos.`); }
+    const startAt = saving && pr && pr.les === idx ? Math.min(pr.n, les.items.length) : 0;
+    addMsg('t', saving ? `Lección ${idx + 1}: ${les.topic}` : `🔁 Repetimos la lección ${idx + 1}: ${les.topic}`);
+    if (!saving) await sayEs(`Vamos a repetir la lección ${idx + 1}, ${les.topic}. Sin prisa: yo te ayudo.`);
+    else if (startAt > 0) { learnedNow = les.items.slice(0, startAt).map(i => i.t); await sayEs('Qué bueno que volviste.'); }
+    else if (idx > 0) await sayEs('Qué bueno que volviste.');
     else await sayEs(`¡Hola! Soy ${L().teacher}. Hoy es tu lección ${idx + 1}: ${les.topic}. Vamos paso a paso: yo digo una frase, te explico qué significa, y tú la repites. Sin prisa.`);
     alive();
     const weak = [], lg = $('lang').value;
-    const recall = async it => { alive(); say('¿Cómo se dice…?', it.es); await sayEs(`¿Te acuerdas? ¿Cómo se dice: ${it.es}?`); alive(); await teachItem(it, true); };
-    if (idx === 0 && !startAt && A0_INTRO[lg]) { await sayEs(A0_INTRO[lg]); alive(); }
-    if (idx > 0 && !startAt) {   // primero, tres cosas de la lección anterior
-      await sayEs('Antes de empezar, recordemos la lección anterior.'); alive();
-      for (const it of [...CURRICULUM[lg][idx - 1].items].sort(() => Math.random() - 0.5).slice(0, 3)) await recall(it);
+    if (idx === 0 && !startAt && saving && A0_INTRO[lg]) { await sayEs(A0_INTRO[lg]); alive(); }
+    // Al volver: repasar o seguir, lo decide el alumno
+    if (saving && (idx > 0 || startAt > 0)) {
+      const next = startAt > 0 ? `seguir la lección ${idx + 1}` : `empezar la lección ${idx + 1}`;
+      if (await choose(`¿Quieres repasar lo anterior o ${next}?`, ['review', 'next']) === 'review') {
+        await sayEs('Claro. Las escuchamos y las decimos juntos, sin prisa.'); alive();
+        await teachAndRecall(reviewItems(lg, idx, les.items.slice(0, startAt))); alive();
+        if (await choose(`Buen repaso. ¿Seguimos con la lección ${idx + 1} o lo dejamos aquí?`, ['next', 'stop']) === 'stop') {
+          addMsg('t', '👋 Repaso terminado.'); await sayEs('Muy bien. Cuando vuelvas, seguimos desde aquí.');
+          lessonActive = false; busy = false; $('cSkip').classList.add('hidden'); setState('idle', 'Puedes colgar cuando quieras.'); return;
+        }
+      }
     }
     for (let i = startAt; i < les.items.length; i++) {
       const it = les.items[i]; if (await teachItem(it, false) === 'fail') weak.push(it);
-      learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; setLS(pk, JSON.stringify({ les: idx, n: i + 1 }));
-      if (i % 2 === 1 && i < les.items.length - 1) await recall(les.items[i - 1]);   // vuelve a aparecer un poco después de aprenderla
+      learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; if (saving) setLS(pk, JSON.stringify({ les: idx, n: i + 1 }));
+      if (i % 2 === 1 && i < les.items.length - 1) { alive(); await teachItem(les.items[i - 1], true); }   // vuelve a aparecer un poco después de aprenderla
     }
     // Repaso: primero lo que costó, luego una muestra al azar
     const rest = les.items.filter(i => !weak.includes(i)).sort(() => Math.random() - 0.5).slice(0, Math.max(0, 4 - weak.length));
     if (weak.length || rest.length) {
-      alive(); await sayEs(`Ahora un repaso rápido. Yo te digo el significado y tú me dices la frase en ${L().name}.`);
-      for (const it of [...weak, ...rest]) {
-        alive(); say('¿Cómo se dice…?', it.es);
-        await sayEs(`¿Cómo se dice: ${it.es}?`);
-        await teachItem(it, true);
-      }
+      alive(); await sayEs(`Ahora un repaso rápido en ${L().name}. Si alguna no te sale, te ayudo.`);
+      for (const it of [...weak, ...rest]) { alive(); await teachItem(it, true); }
     }
     alive();
-    LS('a0_' + $('lang').value) === null && setLS('a0_' + $('lang').value, '0');
-    setLS('a0_' + $('lang').value, String(idx + 1)); setLS('a0p_' + $('lang').value, '');
+    if (saving) { setLS('a0_' + $('lang').value, String(idx + 1)); setLS('a0p_' + $('lang').value, ''); }
     addMsg('t', `🎉 Lección ${idx + 1} completada`);
-    if (idx + 1 >= CURRICULUM[$('lang').value].length) { const d = detState(); d.lv = 1; d.ema = 1; d.n = 0; saveDet(d); renderStats(); addMsg('t', '🎓 ¡Terminaste el camino desde cero! En la próxima llamada conversamos de verdad (nivel A1) y voy ajustando la dificultad según cómo te vaya.'); }
+    if (saving && idx + 1 >= CURRICULUM[$('lang').value].length) { const d = detState(); d.lv = 1; d.ema = 1; d.n = 0; saveDet(d); renderStats(); addMsg('t', '🎓 ¡Terminaste el camino desde cero! En la próxima llamada conversamos de verdad (nivel A1) y voy ajustando la dificultad según cómo te vaya.'); }
     await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora las usamos en una mini conversación.`);
   } catch (e) {
     lessonActive = false; busy = false; $('cSkip').classList.add('hidden');
@@ -1435,6 +1560,7 @@ async function runLesson() {
 }
 
 async function startCall() {
+  const replay = replayNext; replayNext = null;
   closeSummary();
   const nm = $('uname').value.trim();
   if (!nm) { $('setupErr').textContent = 'Escribe tu nombre para empezar.'; $('uname').focus(); return; }
@@ -1467,7 +1593,7 @@ async function startCall() {
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
   $('mute').textContent = '🎤';
   learnedNow = []; noVoiceTold = false;
-  if (lessonAvailable()) { await runLesson(); return; }
+  if (replay !== null || lessonAvailable()) { await runLesson(replay); return; }
   await handleUser('(El alumno acaba de llamar. Saluda y empieza la sesión.)');
   // El primer mensaje del usuario es artificial: no lo mostramos
   const first = $('log').querySelector('.msg.u'); if (first) first.remove();
