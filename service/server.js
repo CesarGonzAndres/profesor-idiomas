@@ -154,11 +154,12 @@ const cut = v => typeof v === 'string' ? v.slice(0, 1500) : (typeof v === 'numbe
 function writeLog(b, ip) {
   if (!cfg.logConversations || !b || !Array.isArray(b.events)) return;
   const id = v => /^[a-z0-9]{6,32}$/.test(String(v)) ? String(v) : 'x';
+  const name = String(b.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
   const dev = id(b.dev), call = id(b.call), ipH = crypto.createHash('sha256').update(ip + '|' + dev).digest('hex').slice(0, 8);
   const day = new Date().toISOString().slice(0, 10), file = path.join(LOGDIR, day + '.jsonl');
   try { fs.mkdirSync(LOGDIR, { recursive: true }); if (fs.existsSync(file) && fs.statSync(file).size > 20 * 1024 * 1024) return; } catch { return; }
   const lines = b.events.slice(0, 40).map(e => {
-    const o = { ts: new Date().toISOString(), dev, call, ipH };
+    const o = { ts: new Date().toISOString(), dev, call, ipH, ...(name ? { name } : {}) };
     for (const [k, v] of Object.entries(e || {})) { if (/^[a-z_]{1,30}$/.test(k)) { const c = cut(v); if (c !== undefined) o[k] = c; } }
     return JSON.stringify(o);
   });
@@ -213,6 +214,17 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url === '/warm') {   // carga el modelo en la GPU antes de la primera respuesta
       if (limited('warm:' + ip, 6)) return send(429, { error: { message: 'Demasiado rápido' } });
       if (Date.now() - warmAt > 60000) { warmAt = Date.now(); request(new URL(cfg.ollamaUrl).origin + '/api/generate', { method: 'POST', body: JSON.stringify({ model: cfg.ollamaModel, keep_alive: '20m' }), timeout: 90000 }).catch(() => {}); }
+      return send(200, { ok: true });
+    }
+    if (req.method === 'POST' && url === '/feedback') {   // comentarios de los alumnos: solo se guardan en este PC
+      if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
+      if (limited('fb:' + ip, 5)) return send(429, { error: { message: 'Demasiados comentarios seguidos, espera un momento' } });
+      let b; try { b = JSON.parse(await readBody(req, 6000)); } catch { return send(400, { error: { message: 'Petición no válida' } }); }
+      const clean = (v, n) => String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, n);
+      const text = clean(b.text, 1000); if (!text) return send(400, { error: { message: 'Escribe algo primero' } });
+      const file = path.join(LOGDIR, 'comentarios.jsonl');
+      try { fs.mkdirSync(LOGDIR, { recursive: true }); if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) return send(503, { error: { message: 'Buzón lleno' } });
+        fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), name: clean(b.name, 40), dev: /^[a-z0-9]{6,32}$/.test(String(b.dev)) ? b.dev : 'x', lang: clean(b.lang, 5), lvl: clean(b.lvl, 3), text }) + '\n'); } catch (e) { log('No pude guardar el comentario:', e.message); return send(500, { error: { message: 'No se pudo guardar' } }); }
       return send(200, { ok: true });
     }
     if (req.method === 'POST' && url === '/log') {

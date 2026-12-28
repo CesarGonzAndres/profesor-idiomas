@@ -56,4 +56,22 @@ if (muestras) {
   const last = starts[starts.length - 1];
   if (last) for (const t of turns.filter(t => t.call === last.call)) P(`  alumno: ${t.u}\n  profesor (${t.lvl}): ${t.fr}`);
 }
+
+// ---- Por persona y comentarios ----
+const who = e => e.name || 'sin nombre';
+const people = {};
+for (const e of ev) { (people[who(e)] = people[who(e)] || []).push(e); }
+const onlyP = (process.argv.find(a => a.startsWith('--persona=')) || '').slice(10).toLowerCase();
+P('\nPOR PERSONA');
+for (const [n, es] of Object.entries(people).sort((a, b) => b[1].length - a[1].length)) {
+  if (onlyP && !n.toLowerCase().includes(onlyP)) continue;
+  const st = es.filter(e => e.type === 'call_start'), en = es.filter(e => e.type === 'call_end'), tu = es.filter(e => e.type === 'turn' && !e.quick), ac = es.filter(e => e.type === 'activity' && !e.skipped), lvs = es.filter(e => e.type === 'level');
+  const first = st[0], lastLv = [...es].reverse().find(e => e.lvl)?.lvl || '-';
+  P(`  ${n} (${new Set(es.map(e => e.dev)).size} dispositivo${new Set(es.map(e => e.dev)).size > 1 ? 's' : ''}): ${st.length} llamadas · ${Math.round(en.reduce((a, e) => a + (e.minutes || 0), 0))} min · ${tu.length} turnos · idiomas ${Object.keys(by(st, 'lang')).join(',') || '-'} · nivel ${first ? first.lvl_chosen : '-'} → ${lastLv} (${lvs.length} cambios) · "no entiendo" ${pct(tu.filter(t => t.explain).length, tu.length)} · juegos acertados ${ac.length ? pct(ac.filter(a => a.ok).length, ac.length) : '-'} · último uso ${es[es.length - 1].ts.slice(0, 10)}`);
+}
+try {
+  const fb = fs.readFileSync(path.join(DIR, 'logs', 'comentarios.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(c => c.ts.slice(0, 10) >= since && (!onlyP || (c.name || '').toLowerCase().includes(onlyP)));
+  P(`\nCOMENTARIOS (${fb.length})`);
+  for (const c of fb) P(`  [${c.ts.slice(0, 10)}] ${c.name || 'sin nombre'} (${c.lang || '-'} ${c.lvl || '-'}): ${c.text}`);
+} catch { P('\nCOMENTARIOS (0)'); }
 console.log(out.join('\n'));

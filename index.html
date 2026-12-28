@@ -22,7 +22,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .icon{background:var(--card);border-radius:12px;padding:8px 12px}
 .panel{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px}
 label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
-select,input[type=text],input[type=password]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit}
+select,textarea,input[type=text],input[type=password]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit}
 .primary{background:var(--acc);color:#14213d;font-weight:700;border-radius:14px;padding:14px 18px;width:100%;margin-top:14px}
 .hidden{display:none!important}
 small{color:var(--mute);display:block;margin-top:8px}
@@ -77,6 +77,8 @@ small{color:var(--mute);display:block;margin-top:8px}
 
   <section id="setup">
     <div class="panel">
+      <label for="uname">Tu nombre</label>
+      <input type="text" id="uname" maxlength="30" placeholder="¿Cómo te llamas?" autocomplete="given-name">
       <label for="lang">Idioma a practicar</label>
       <select id="lang">
         <option value="fr">🇫🇷 Francés</option>
@@ -99,7 +101,9 @@ small{color:var(--mute);display:block;margin-top:8px}
       <label style="display:flex;gap:8px;align-items:center;font-size:.9rem;margin:6px 0"><input type="checkbox" id="actsBox" style="width:auto"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
-      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Las llamadas se guardan solo en el PC del profesor, para mejorar las clases.</div>
+      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Tus llamadas y comentarios se guardan con tu nombre solo en el PC del profesor, para mejorar las clases.</div>
+      <button class="chip" id="fbBtn" style="margin-top:10px">💬 Dejar un comentario</button>
+      <div id="fbBox" class="hidden" style="margin-top:8px"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?" style="width:100%"></textarea><button class="primary" id="fbSend" style="margin-top:6px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:6px"></div></div>
       <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
       <div id="advanced" class="hidden">
       <label for="mode">Tipo de práctica</label>
@@ -212,6 +216,7 @@ if (navigator.storage?.persist) navigator.storage.persist();
 
 function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
+  $('uname').value = LS('name') || '';
   $('level').value = LS('level') || 'A0';
   $('mode').value = LS('mode') || 'plan';
   $('provider').value = LS('provider') || 'auto';
@@ -258,7 +263,7 @@ function logEv(type, data = {}) {
 function flushLog() {
   if (!evq.length || !engine || engine.provider !== 'service') return;
   const events = evq.splice(0, 40), base = engine.url.replace(/\/v1\/?$/, '');
-  try { fetch(base + '/log', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: JSON.stringify({ dev: devId, call: callId, events }) }).catch(() => {}); } catch {}
+  try { fetch(base + '/log', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: JSON.stringify({ dev: devId, call: callId, name: LS('name') || '', events }) }).catch(() => {}); } catch {}
 }
 
 // ---------- Nivel detectado (el elegido es solo el punto de partida) ----------
@@ -324,7 +329,7 @@ function systemPrompt() {
     free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
     role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
   }[mode];
-  return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante (nivel ${level}) que quiere practicar su speaking. ${lg.extra}
+  return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante${(LS('name') || '').trim() ? ' que se llama ' + LS('name').trim().replace(/[^\p{L} \-]/gu, '').slice(0, 30) : ''} (nivel ${level}) que quiere practicar su speaking. ${lg.extra}
 ${modeText}
 
 PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
@@ -1095,6 +1100,9 @@ async function runLesson() {
 }
 
 async function startCall() {
+  const nm = $('uname').value.trim();
+  if (!nm) { $('setupErr').textContent = 'Escribe tu nombre para empezar.'; $('uname').focus(); return; }
+  setLS('name', nm);
   // Desbloquear la síntesis de voz en móviles
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
   $('setupErr').textContent = '';
@@ -1169,6 +1177,19 @@ $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes r
 $('cSkip').onclick = () => lessonKey('skip');
 $('start').onclick = startCall;
 $('hang').onclick = hangUp;
+$('fbBtn').onclick = () => $('fbBox').classList.toggle('hidden');
+$('fbSend').onclick = async () => {
+  const text = $('fbText').value.trim(), msg = $('fbMsg'); msg.style.color = '';
+  if (!text) { msg.textContent = 'Escribe algo primero.'; return; }
+  msg.textContent = 'Enviando…';
+  try {
+    const e = engine && engine.provider === 'service' ? engine : await detectEngine();
+    if (!e || e.provider !== 'service') throw new Error('sleep');
+    const r = await fetch(e.url.replace(/\/v1\/?$/, '') + '/feedback', { method: 'POST', headers: { 'content-type': 'application/json', ...(e.key ? { authorization: 'Bearer ' + e.key } : {}) }, body: JSON.stringify({ name: $('uname').value.trim(), dev: devId, lang: $('lang').value, lvl: curLevel(), text }) });
+    if (!r.ok) throw new Error('http');
+    $('fbText').value = ''; msg.style.color = 'var(--ok)'; msg.textContent = '¡Gracias! Tu comentario llegó.';
+  } catch { msg.style.color = 'var(--bad)'; msg.textContent = 'No pude enviarlo ahora (el PC del profesor puede estar dormido). Inténtalo más tarde.'; }
+};
 $('actsBox').onchange = () => setActs($('actsBox').checked);
 $('cActs').onclick = () => setActs(!actsOn());
 $('back').onclick = () => { if (inCall) hangUp(); };
