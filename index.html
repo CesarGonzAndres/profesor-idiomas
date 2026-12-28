@@ -244,7 +244,7 @@ const MAXW = { A0: 14, A1: 16, A2: 28, B1: 55, B2: 90 };
 const MINW = { B1: 14, B2: 24 };   // tope de palabras por respuesta (se impone en código)
 const LEVEL_EXAMPLE = {
   fr: {
-    A1: 'Ejemplo de tu turno en A1: en "ex": "Te voy a preguntar si te gusta el café. Si te gusta, contesta: oui, j\'aime. Suena: ui, yem." y en "fr": "Tu aimes le café ?"',
+    A1: 'Ejemplo de tu turno en A1: en "ex": "Te voy a preguntar si te gusta el café. Si te gusta, contesta: [[oui, j\'aime]].", en "fr": "Tu aimes le café ?" y en "es": "¿Te gusta el café? Respuesta: oui, j\'aime (suena: ui, yem)".',
     A2: 'Ejemplo de tu turno en A2: "Ah, tu as visité Lyon ? Moi, j\'y suis allée l\'an dernier avec une amie. Qu\'est-ce que tu as aimé là-bas ?"',
     B1: 'Ejemplo de tu turno en B1: "Ah oui, je comprends, le trafic peut vraiment gâcher une journée. Moi, quand j\'habitais à Paris, je prenais le vélo pour éviter ça. Et toi, tu as déjà essayé une autre façon de te déplacer, ou tu n\'as pas vraiment le choix ?"',
     B2: 'Ejemplo de tu turno en B2: "C\'est un point de vue intéressant, mais est-ce qu\'on ne risque pas de sous-estimer les inégalités que ça crée ? Si une partie des métiers disparaît, qui va vraiment en profiter, à ton avis, et à quelles conditions ça pourrait bien se passer ?"'
@@ -252,8 +252,8 @@ const LEVEL_EXAMPLE = {
 };
 function levelSpec(level, name) {
   return {
-    A0: `NIVEL A0, DESDE CERO: el alumno NO sabe nada de ${name}. Guía tú, en español (más del 80% de lo que dices). Cada turno enseña UNA sola palabra o frase nueva de 1 a 4 palabras (campo "fr"), explica en español qué significa y cómo se pronuncia con letras españolas (campo "ex", "ex_pos":"before") y pídele que la repita. NUNCA hagas preguntas abiertas en ${name} ni frases largas. Cuando conozca 3 o 4 expresiones, pregunta algo que se conteste repitiendo o eligiendo una de ellas. Avanza paso a paso desde los saludos. Este guion es solo para quien de verdad empieza: si el alumno te habla con soltura o propone un tema, deja el guion y síguelo.`,
-    A1: `NIVEL A1, PRINCIPIANTE: sabe apenas unas pocas palabras de ${name}. Entra MUY suave y NUNCA hagas una pregunta que no pueda contestar con lo que ya le enseñaste. Cada turno: (1) en "ex", en español y con "ex_pos":"before", di qué le vas a decir o preguntar y dale la respuesta modelo, con su significado y cómo suena en letras españolas; (2) en "fr", UNA sola frase o pregunta de máximo 6 palabras, de sí/no o para elegir entre dos palabras que ya le dijiste. Solo presente y las palabras más frecuentes; una sola cosa nueva por turno. En tu primer turno salúdalo en español, dile que irán despacio y que puede decir "no entiendo" cuando quiera, y en "fr" di solo un saludo que pueda repetir. Si contesta con soltura o propone un tema, déjate llevar y súbele el nivel.`,
+    A0: `NIVEL A0, DESDE CERO: el alumno NO sabe nada de ${name}. Guía tú, en español (más del 80% de lo que dices). Cada turno enseña UNA sola palabra o frase nueva de 1 a 4 palabras (campo "fr"), explica en español qué significa (campo "ex", "ex_pos":"before"), escribe cómo suena en letras españolas SOLO en "es" y pídele que la repita. NUNCA hagas preguntas abiertas en ${name} ni frases largas. Cuando conozca 3 o 4 expresiones, pregunta algo que se conteste repitiendo o eligiendo una de ellas. Avanza paso a paso desde los saludos. Este guion es solo para quien de verdad empieza: si el alumno te habla con soltura o propone un tema, deja el guion y síguelo.`,
+    A1: `NIVEL A1, PRINCIPIANTE: sabe apenas unas pocas palabras de ${name}. Entra MUY suave y NUNCA hagas una pregunta que no pueda contestar con lo que ya le enseñaste. Cada turno: (1) en "ex", en español y con "ex_pos":"before", di qué le vas a decir o preguntar y dale la respuesta modelo con su significado (cómo suena escríbelo SOLO en "es"); (2) en "fr", UNA sola frase o pregunta de máximo 6 palabras, de sí/no o para elegir entre dos palabras que ya le dijiste. Solo presente y las palabras más frecuentes; una sola cosa nueva por turno. En tu primer turno salúdalo en español, dile que irán despacio y que puede decir "no entiendo" cuando quiera, y en "fr" di solo un saludo que pueda repetir. Si contesta con soltura o propone un tema, déjate llevar y súbele el nivel.`,
     A2: `NIVEL A2: frases de 6 a 12 palabras, 1-2 frases por turno. Presente, pasado reciente y futuro cercano, conectores simples (y, pero, porque). Preguntas abiertas concretas sobre su vida ("¿qué hiciste ayer?"). Español solo si se atasca.`,
     B1: `NIVEL B1: ritmo natural pero claro, 2-3 frases por turno, todos los tiempos comunes. Pide opiniones y razones ("¿por qué?"), anécdotas y planes. No uses español salvo que lo pida.`,
     B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
@@ -359,7 +359,8 @@ CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el má
 CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunta en español o responde algo que no tiene sentido): NO repitas lo mismo. 1) Explícalo en español con otras palabras y un ejemplo breve ("ex", "ex_pos":"before"). 2) Di la frase en ${lg.name} más simple y corta. 3) Pregunta algo muy fácil. Si pide una traducción, dásela en "ex".
 
 SALIDA: responde SIEMPRE solo con JSON válido, sin markdown:
-{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español (se pronuncia con voz en español), vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"],"nv":número}
+{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español, vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"],"nv":número}
+PRONUNCIACIÓN: en "ex", TODA palabra o frase en ${lg.name} va entre dobles corchetes, así: [[...]], para que la diga la voz nativa. En "ex" nunca escribas cómo suena algo (ni pinyin, ni romaji, ni «se pronuncia»): eso va solo en "es", que no se lee en voz alta. En "fr" va únicamente ${lg.name}.
 "nv" evalúa SOLO lo último que dijo el alumno (nunca se lo digas): 0 = palabras sueltas o español, 1 = frases muy básicas con errores, 2 = frases simples correctas, 3 = frases enlazadas con pocos errores, 4 = fluido y variado.
 Ejemplo de formato (en francés; tú usas ${lg.name}), alumno A2 que dijo "je veux un café":
 {"fr":"Ah, un café ! Moi, j'en prends toujours le matin. Tu peux dire : je voudrais un café, s'il vous plaît. Tu me le dis ?","es":"je voudrais = quisiera (más amable que je veux)","ex":"","ex_pos":"after","new":["je voudrais = quisiera"],"nv":2}`;
@@ -700,7 +701,8 @@ let pending = '', sendTimer = null, sendNow = false, slowMode = false;
 
 function voiceFor(code) {
   if (!('speechSynthesis' in window)) return null;
-  const vs = speechSynthesis.getVoices(), base = code.slice(0, 2).toLowerCase();
+  const base = code.slice(0, 2).toLowerCase();
+  const vs = speechSynthesis.getVoices().filter(v => base !== 'zh' || !/[-_]HK|yue|cantonese|粤/i.test(v.lang + ' ' + v.name));   // el cantonés no sirve para mandarín
   const same = v => v.lang.replace('_', '-') === code;
   return vs.find(v => same(v) && /google|natural|online|neural/i.test(v.name)) || vs.find(same) || vs.find(v => v.lang.toLowerCase().startsWith(base) && /google|natural|online|neural/i.test(v.name)) || vs.find(v => v.lang.toLowerCase().startsWith(base)) || null;
 }
@@ -750,9 +752,23 @@ function sayPart(text, code) {
     speechSynthesis.speak(u);
   });
 }
+let noVoiceTold = false;
+async function noVoice() {
+  if (!noVoiceTold) {
+    noVoiceTold = true; logEv('no_voice', { lang: $('lang').value });
+    addMsg('t', `🔇 Este dispositivo no tiene voz en ${L().name}: las palabras salen escritas, sin audio. Puedes instalarla en los ajustes de voz del teléfono o probar con otro navegador.`);
+    await speak(`Este dispositivo no tiene voz en ${L().name}. Mira la pronunciación escrita en la pantalla.`, 'es-US');
+  }
+  await new Promise(r => setTimeout(r, 1200));
+}
 async function speak(text, code) {
   if (!canSpeak() || !text || skipSpeech) return;
   code = code || L().tts;
+  if (!code.startsWith('es')) {
+    text = text.replace(/\[\[|\]\]/g, '').replace(/\([^()]*\)|（[^（）]*）/g, ' ');   // pinyin o romaji entre paréntesis: se lee en pantalla
+    // Si el dispositivo no tiene voz para este idioma, mejor silencio que una pronunciación equivocada
+    if (speechSynthesis.getVoices().length && !voiceFor(code)) return noVoice();
+  }
   if (mic.consumer) mic.consumer.abort();   // nunca escuchar mientras habla el profesor
   if (pcSTT && IOS) closeMic();
   speechSynthesis.cancel(); speechSynthesis.resume();
@@ -763,7 +779,37 @@ async function speak(text, code) {
   }
   await new Promise(r => setTimeout(r, 150));
 }
-const sayEs = text => speak(text, 'es-US');
+// Regla: las palabras del idioma que se aprende las dice SOLO la voz nativa; la voz en español explica.
+// La guía de pronunciación (pinyin, romaji, «suena así») queda escrita en pantalla y no se lee en voz alta.
+const GUIDE = /[,;.:]?\s*(?:\by\s+)?(?:se\s+pronuncia|se\s+lee|pron[uú]nci(?:a|al[ao])\s+como|la\s+pronunciaci[oó]n\s+es|suena\s*(?::|como|as[ií]))[^.!?\n\[\]]*/gi;
+const plain = t => String(t || '').replace(/\[\[|\]\]/g, '');
+// Parte una explicación en trozos [texto, ¿es del idioma que se aprende?]
+function mixedParts(text) {
+  const lang = $('lang').value;
+  let t = String(text || '').replace(GUIDE, '').replace(/\([^()]*\)|（[^（）]*）/g, ' ');
+  // Sin marcas del modelo, se marcan igual las frases del curso y todo lo escrito en chino o japonés
+  const known = (CURRICULUM[lang] || []).flatMap(l => l.items.map(i => i.t.replace(/…/g, '').replace(/[?？!！]/g, '').trim())).filter(k => k.length >= 5).sort((a, b) => b.length - a.length);
+  const out = [], esc = k => k.replace(/[.*+^${}()|[\]\\]/g, '\\$&');
+  const cjk = "[\\u3040-\\u30ff\\u3400-\\u9fff]+(?:[，。？！、…\\s]*[\\u3040-\\u30ff\\u3400-\\u9fff]+)*[？！。]?";
+  const re = new RegExp('\\[\\[([^\\]]*)\\]\\]|«([^»]*)»|“([^”]*)”|"([^"]*)"|(' + cjk + ')' + (known.length && !['zh', 'ja'].includes(lang) ? '|(?<![\\p{L}])(' + known.map(esc).join('|') + ')(?![\\p{L}])' : ''), 'giu');
+  let at = 0, m;
+  const es = x => out.push([x, false]);
+  while ((m = re.exec(t))) {
+    es(t.slice(at, m.index)); at = re.lastIndex;
+    const quoted = m[2] ?? m[3] ?? m[4];
+    if (quoted !== undefined && /(?<![\p{L}])(significa|quiere decir|es decir|o sea|como)\s*:?\s*$/iu.test(t.slice(0, m.index))) es(quoted);   // entre comillas va la traducción
+    else out.push([m[1] ?? quoted ?? m[5] ?? m[6], true]);
+  }
+  es(t.slice(at));
+  return out.map(([x, f]) => [x.replace(/\s+/g, ' ').trim(), f]).filter(([x]) => /[\p{L}\p{N}]/u.test(x));
+}
+async function sayEs(text) {
+  const gen = speechGen;
+  for (const [part, foreign] of mixedParts(text)) {
+    if (skipSpeech || gen !== speechGen) return;
+    await speak(part, foreign ? L().tts : 'es-US');
+  }
+}
 
 // Pantalla encendida y pausa limpia si la app pasa a segundo plano (Android)
 let wake = null;
@@ -936,9 +982,9 @@ async function explainLast(text) {
   const lastA = [...history].reverse().find(m => m.role === 'assistant');
   if (!lastA) return null;
   const last = parseReply(lastA.text).fr, name = L().name;
-  const expl = (await callLLM(`Eres un profesor de ${name} para hispanohablantes. Responde SOLO en español, en texto plano, máximo 2 frases cortas, sin comillas ni formato.`, [{ role: 'user', text: `Mi alumno no entendió esta frase en ${name}: «${last}». Explícale en español qué significa y dale un ejemplo muy corto en ${name} con su traducción.` }], 220, false)).trim();
-  history.push({ role: 'user', text }, { role: 'assistant', text: JSON.stringify({ fr: last, es: expl }) });
-  return { fr: last, es: expl, ex: expl, exPos: 'before', nw: [], slow: true };
+  const expl = (await callLLM(`Eres un profesor de ${name} para hispanohablantes. Responde SOLO en español, en texto plano, máximo 2 frases cortas, sin comillas ni formato.`, [{ role: 'user', text: `Mi alumno no entendió esta frase en ${name}: «${last}». Explícale en español qué significa y dale un ejemplo muy corto en ${name} con su traducción. Encierra TODO lo que esté en ${name} entre dobles corchetes [[así]] y no escribas cómo se pronuncia.` }], 220, false)).trim();
+  history.push({ role: 'user', text }, { role: 'assistant', text: JSON.stringify({ fr: last, es: plain(expl) }) });
+  return { fr: last, es: plain(expl), ex: expl, exPos: 'before', nw: [], slow: true };
 }
 async function handleUser(text, shown, s) {
   if (busy) return;
@@ -960,9 +1006,9 @@ async function handleUser(text, shown, s) {
     if (!artificial) { callLog.push({ u: text.slice(0, 300), fr: r.fr.slice(0, 200), ex: (r.ex || '').slice(0, 200) }); if (callLog.length > 24) callLog.shift(); }
     logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
     const sv = slowMode; if (r.slow) slowMode = true;
-    addMsg('t', r.fr, r.es);
-    if (!ex) lastTeacherFr = r.fr;
-    addVocab(r.nw);
+    addMsg('t', plain(r.fr), plain(r.es));
+    if (!ex) lastTeacherFr = plain(r.fr);
+    addVocab(r.nw.map(plain));
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
     if (r.ex && r.exPos !== 'after') await sayEs(r.ex);
@@ -1282,9 +1328,9 @@ async function teachItem0(it, quiz) {
       say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es} · se pronuncia «${it.pron}»`);
       setState('speaking', 'Escucha…');
       await sayEs('Escucha.'); alive();
-      await speak(it.t); alive();
-      await sayEs(`Significa: ${it.es}. Se pronuncia: ${it.pron}.`); alive();
-      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();
+      const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();   // voz nativa: primero lenta
+      await sayEs(`Significa: ${it.es}.`); alive();
+      await speak(it.t); alive();   // y después normal
       await sayEs('Ahora repite tú.'); alive();
     } else if (round > 0) {
       await sayEs(round === 1 ? 'Casi. Escucha otra vez.' : 'Una vez más, tú puedes.'); alive();
@@ -1295,7 +1341,7 @@ async function teachItem0(it, quiz) {
     const heard = lessonCmd ? [] : await listenOnce(quiz ? 12000 : 9000); alive();
     if (lessonCmd === 'skip') return 'skip';
     if (lessonCmd === 'repeat') { round = -1; continue; }
-    if (lessonCmd === 'explain') { await sayEs(`Se dice ${it.t}, y significa ${it.es}. Se pronuncia: ${it.pron}. Fíjate: ${it.pron.replace(/-/g, ' ')}.`); alive(); round = -1; continue; }
+    if (lessonCmd === 'explain') { await sayEs(`Significa: ${it.es}. Escúchalo despacio.`); alive(); const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive(); round = -1; continue; }
     if (heard === null) return 'nomic';
     if (heard.length) addMsg('u', heard[0]);
     if (!quiz && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
@@ -1420,7 +1466,7 @@ async function startCall() {
   inCall = true; muted = false; startedAt = Date.now(); keepAwake();
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
   $('mute').textContent = '🎤';
-  learnedNow = [];
+  learnedNow = []; noVoiceTold = false;
   if (lessonAvailable()) { await runLesson(); return; }
   await handleUser('(El alumno acaba de llamar. Saluda y empieza la sesión.)');
   // El primer mensaje del usuario es artificial: no lo mostramos
