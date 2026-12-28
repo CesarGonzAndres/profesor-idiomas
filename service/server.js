@@ -199,7 +199,9 @@ async function transcribe(wav, lang) {
   sttWorked = true;
   const j = JSON.parse(r.text);
   const segs = Array.isArray(j.segments) ? j.segments : null;
-  const good = segs ? segs.filter(s => !((s.no_speech_prob > 0.6 && s.avg_logprob < -0.5) || s.avg_logprob < -1.3 || GHOST.test(s.text || '') || looped(s.text || ''))) : null;
+  // Solo se descarta lo que casi seguro no es voz: un alumno que pronuncia mal tiene baja confianza y no debe perder palabras
+  const good = segs ? segs.filter(s => !((s.no_speech_prob > 0.6 && s.avg_logprob < -0.5) || (s.no_speech_prob > 0.2 && s.avg_logprob < -1.3) || GHOST.test(s.text || '') || looped(s.text || ''))) : null;
+  if (segs && good.length < segs.length) log('Whisper: descarté', segs.length - good.length, 'de', segs.length, 'trozos', JSON.stringify(segs.filter(s => !good.includes(s)).map(s => [Math.round(s.avg_logprob * 100) / 100, Math.round(s.no_speech_prob * 100) / 100])));
   let text = (good ? good.map(s => s.text).join('') : String(j.text || '')).replace(/\s+/g, ' ').trim();
   if (GHOST.test(text) || looped(text) || text === HINTS[lang] || !/[\p{L}\p{N}]/u.test(text)) text = '';
   const probs = good ? good.map(s => s.avg_logprob).filter(Number.isFinite) : [];
