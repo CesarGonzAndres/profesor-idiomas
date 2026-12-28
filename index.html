@@ -99,8 +99,8 @@ small{color:var(--mute);display:block;margin-top:8px}
       <div class="picklist hidden" id="langList" role="listbox"></div>
       <label for="level">Tu nivel</label>
       <select id="level">
-        <option value="A0">Desde cero (no sé nada)</option>
-        <option value="A1">A1 · Principiante</option>
+        <option value="A0">No sé nada (desde cero)</option>
+        <option value="A1">Sé algunas palabras (A1)</option>
         <option value="A2">A2 · Básico</option>
         <option value="B1">B1 · Intermedio</option>
         <option value="B2">B2 · Intermedio alto</option>
@@ -226,14 +226,16 @@ $('goal').addEventListener('change', () => setLS('goal', $('goal').value));
 ['lang', 'level', 'mode'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
 if (navigator.storage?.persist) navigator.storage.persist();
 
+// El nivel se recuerda por idioma: saber B1 de francés no dice nada de tu chino
+const savedLevel = lang => LS('level_' + lang) || (lang === (LS('lang') || 'fr') && LS('level')) || 'A0';
 function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
   $('uname').value = LS('name') || ''; $('goal').value = LS('goal') || '';
-  $('level').value = LS('level') || 'A0';
+  $('level').value = savedLevel($('lang').value);
   $('mode').value = LS('mode') || 'plan';
   renderTitle();
 }
-$('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
+$('lang').onchange = () => { $('level').value = savedLevel($('lang').value); renderTitle(); renderStats(); renderPath(); pickVoice(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
 
 // ---------- Prompt de la profesora ----------
@@ -242,7 +244,7 @@ const MAXW = { A0: 14, A1: 16, A2: 28, B1: 55, B2: 90 };
 const MINW = { B1: 14, B2: 24 };   // tope de palabras por respuesta (se impone en código)
 const LEVEL_EXAMPLE = {
   fr: {
-    A1: 'Ejemplo de tu turno en A1: "Ah, tu aimes le café ! Moi aussi. Tu préfères le café ou le thé ?"',
+    A1: 'Ejemplo de tu turno en A1: en "ex": "Te voy a preguntar si te gusta el café. Si te gusta, contesta: oui, j\'aime. Suena: ui, yem." y en "fr": "Tu aimes le café ?"',
     A2: 'Ejemplo de tu turno en A2: "Ah, tu as visité Lyon ? Moi, j\'y suis allée l\'an dernier avec une amie. Qu\'est-ce que tu as aimé là-bas ?"',
     B1: 'Ejemplo de tu turno en B1: "Ah oui, je comprends, le trafic peut vraiment gâcher une journée. Moi, quand j\'habitais à Paris, je prenais le vélo pour éviter ça. Et toi, tu as déjà essayé une autre façon de te déplacer, ou tu n\'as pas vraiment le choix ?"',
     B2: 'Ejemplo de tu turno en B2: "C\'est un point de vue intéressant, mais est-ce qu\'on ne risque pas de sous-estimer les inégalités que ça crée ? Si une partie des métiers disparaît, qui va vraiment en profiter, à ton avis, et à quelles conditions ça pourrait bien se passer ?"'
@@ -251,7 +253,7 @@ const LEVEL_EXAMPLE = {
 function levelSpec(level, name) {
   return {
     A0: `NIVEL A0, DESDE CERO: el alumno NO sabe nada de ${name}. Guía tú, en español (más del 80% de lo que dices). Cada turno enseña UNA sola palabra o frase nueva de 1 a 4 palabras (campo "fr"), explica en español qué significa y cómo se pronuncia con letras españolas (campo "ex", "ex_pos":"before") y pídele que la repita. NUNCA hagas preguntas abiertas en ${name} ni frases largas. Cuando conozca 3 o 4 expresiones, pregunta algo que se conteste repitiendo o eligiendo una de ellas. Avanza paso a paso desde los saludos. Este guion es solo para quien de verdad empieza: si el alumno te habla con soltura o propone un tema, deja el guion y síguelo.`,
-    A1: `NIVEL A1: PROHIBIDO usar pasado, futuro, subjuntivo y frases relativas (qui, que). Solo presente y unas 300 palabras muy frecuentes. Cada turno: UNA frase de máximo 8 palabras y UNA pregunta de máximo 6 palabras, de sí/no o para elegir ("café ou thé ?"). Dale siempre un modelo de respuesta ("Tu peux dire : …"). Español solo para explicaciones breves.`,
+    A1: `NIVEL A1, PRINCIPIANTE: sabe apenas unas pocas palabras de ${name}. Entra MUY suave y NUNCA hagas una pregunta que no pueda contestar con lo que ya le enseñaste. Cada turno: (1) en "ex", en español y con "ex_pos":"before", di qué le vas a decir o preguntar y dale la respuesta modelo, con su significado y cómo suena en letras españolas; (2) en "fr", UNA sola frase o pregunta de máximo 6 palabras, de sí/no o para elegir entre dos palabras que ya le dijiste. Solo presente y las palabras más frecuentes; una sola cosa nueva por turno. En tu primer turno salúdalo en español, dile que irán despacio y que puede decir "no entiendo" cuando quiera, y en "fr" di solo un saludo que pueda repetir. Si contesta con soltura o propone un tema, déjate llevar y súbele el nivel.`,
     A2: `NIVEL A2: frases de 6 a 12 palabras, 1-2 frases por turno. Presente, pasado reciente y futuro cercano, conectores simples (y, pero, porque). Preguntas abiertas concretas sobre su vida ("¿qué hiciste ayer?"). Español solo si se atasca.`,
     B1: `NIVEL B1: ritmo natural pero claro, 2-3 frases por turno, todos los tiempos comunes. Pide opiniones y razones ("¿por qué?"), anécdotas y planes. No uses español salvo que lo pida.`,
     B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
@@ -290,7 +292,9 @@ function pushHint() {
   else if (d.n >= 2 && gap < -0.35) t += ' Le cuesta: simplifica, dale el arranque de la frase y apóyate con una pista breve en español en "es".';
   return t;
 }
-const wordCount = t => t.trim().split(/\s+/).filter(Boolean).length;
+// En chino y japonés no hay espacios: se calcula una palabra cada 1,7 caracteres
+const CJK = /[\u3040-\u30ff\u3400-\u9fff]/g;
+const wordCount = t => t.replace(CJK, ' ').replace(/[^\p{L}\p{N}' ]/gu, ' ').trim().split(/\s+/).filter(Boolean).length + Math.ceil((t.match(CJK) || []).length / 1.7);
 const wordsEst = w => w <= 2 ? 0.5 : w <= 5 ? 1.5 : w <= 9 ? 2.5 : w <= 16 ? 3.5 : 4;
 const setLevel = (d, i, msg, why = '') => { logEv('level', { from: LV[d.lv], to: LV[i], why }); d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
 // Antes de contestar: si lo que dice es claramente de más nivel, el profesor ya responde al nivel nuevo
@@ -326,6 +330,8 @@ function renderPath() {
 }
 
 let learnedNow = [];
+// Lo que ya vio en el camino desde cero (para no preguntarle cosas que no sabe)
+const known = () => (CURRICULUM[$('lang').value] || []).slice(0, a0Done()).flatMap(l => l.items.map(i => i.t)).slice(-30).join(' | ');
 function systemPrompt() {
   const level = curLevel(), mode = $('mode').value, day = progress().day || 1;
   const goalTxt = { travel: 'viajar', work: 'su trabajo', study: 'sus estudios', fun: 'disfrutar del idioma' }[LS('goal')] || '';
@@ -345,7 +351,7 @@ MÉTODO:
 - Ajusta el lenguaje al nivel del alumno, un poco por encima como mucho. Si no entiende, baja un poco sin avisar, con naturalidad.
 ${levelSpec(level, lg.name)}
 - ${pushHint()}${learnedNow.length ? `\nFrases que el alumno acaba de aprender (en este diálogo SOLO puedes usar estas, y haz preguntas que se contesten con ellas): ${learnedNow.join(' | ')}` : ''}
-- El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.
+${['A0', 'A1'].includes(level) ? `- Es principiante: dale siempre la respuesta modelo completa para que la repita o la adapte.${known() ? ` Ya aprendió en sus lecciones (apóyate en esto): ${known()}.` : ''}` : '- El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.'}
 - Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
 
 CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el más importante o el que se repite). Normalmente con una reformulación natural: repite bien lo que dijo, integrado en tu respuesta, sin parar la charla. Si repite el mismo error o te pide una explicación, explícalo en español en 1-2 frases con un ejemplo (campo "ex") y pídele que lo diga bien. El texto del alumno viene de reconocimiento de voz: ignora puntuación y errores de transcripción evidentes; si la frase parece cortada, invítalo a seguir en vez de contestar.
@@ -1095,7 +1101,7 @@ function addVocab(list) {
 
 // ---------- Curso "desde cero" guiado por código (francés) ----------
 // Aquí la secuencia no depende del modelo: se enseña UNA frase a la vez, con significado y pronunciación, y se comprueba que la repitas.
-const I = (t, es, pron, alt = []) => ({ t, es, pron, alt });
+const I = (t, es, pron, alt = [], rd = '') => ({ t, es, pron, alt, rd });   // rd: pinyin o romaji
 const CURRICULUM = {
   fr: [
     { topic: 'Saludos', items: [I('Bonjour', 'hola, buenos días', 'bon-yur'), I('Salut', 'hola, entre amigos', 'sa-lü'), I('Bonsoir', 'buenas noches (al llegar)', 'bon-suár'), I('Au revoir', 'adiós', 'o-re-vuár'), I('Merci', 'gracias', 'mer-sí'), I("S'il vous plaît", 'por favor', 'sil-vu-plé'), I('Oui', 'sí', 'uí'), I('Non', 'no', 'non')] },
@@ -1121,10 +1127,108 @@ const SCENES = {
     [SC('Quelle heure est-il ?', 'Di «Il est trois heures».', 'Il est trois heures'), SC('Tu pars quand ?', 'Responde «Demain».', 'Demain'), SC('À bientôt !', 'Se despiden. Despídete: «À bientôt».', 'À bientôt')]
   ]
 };
+// ---- Camino «desde cero» de los demás idiomas: mismas situaciones y mismo orden en todos.
+// Cada entrada: «frase | cómo suena en letras españolas | pinyin o romaji | otras formas válidas al reconocer»
+const A0_PLAN = [
+  { topic: 'Saludos', es: ['hola', 'gracias', 'de nada', 'adiós', 'buenos días'] },
+  { topic: 'Sí, no y pedir ayuda', es: ['sí', 'no', 'no entiendo', 'otra vez, por favor', 'perdón, disculpa'] },
+  { topic: 'Presentarte', es: ['me llamo…', '¿cómo te llamas?', 'mucho gusto', 'soy de…', '¿cómo estás?', 'estoy bien'] },
+  { topic: 'Pedir algo', es: ['quisiera…', 'un café', 'agua', '¿cuánto cuesta?', 'esto, este'] },
+  { topic: 'Números del 1 al 5', es: ['uno', 'dos', 'tres', 'cuatro', 'cinco'] },
+  { topic: 'Números del 6 al 10', es: ['seis', 'siete', 'ocho', 'nueve', 'diez'] },
+  { topic: 'Ubicarte', es: ['¿dónde está…?', 'el baño', 'aquí', 'allí', 'ayúdame, por favor'] },
+  { topic: 'Gustos y necesidades', es: ['me gusta', 'no me gusta', 'está rico', 'tengo hambre', 'hoy'] }
+];
+const A0_WORDS = {
+  zh: [
+    ['你好|ni jao|nǐ hǎo', '谢谢|shie shie|xièxie', '不客气|bu kö chi|bú kèqi', '再见|tsai chien|zàijiàn', '早上好|tsao shang jao|zǎoshang hǎo|早安'],
+    ['是|shr|shì', '不是|bu shr|bú shì', '我不懂|uo bu dong|wǒ bù dǒng|我不明白', '请再说一遍|ching tsai shuo i bien|qǐng zài shuō yí biàn|再说一遍', '对不起|duei bu chi|duìbuqǐ'],
+    ['我叫…|uo chiao|wǒ jiào…', '你叫什么名字？|ni chiao shen me ming tse|nǐ jiào shénme míngzi?', '很高兴认识你|jen gao shing ren shr ni|hěn gāoxìng rènshi nǐ', '我来自…|uo lai tse|wǒ láizì…', '你好吗？|ni jao ma|nǐ hǎo ma?', '我很好|uo jen jao|wǒ hěn hǎo'],
+    ['我要…|uo iao|wǒ yào…', '一杯咖啡|i bei ka fei|yì bēi kāfēi|咖啡', '水|shuei|shuǐ', '多少钱？|duo shao chien|duōshao qián?', '这个|che gue|zhège'],
+    ['一|i|yī|1', '二|ar|èr|2', '三|san|sān|3', '四|sz|sì|4', '五|u|wǔ|5'],
+    ['六|lio|liù|6', '七|chi|qī|7', '八|ba|bā|8', '九|chio|jiǔ|9', '十|shr|shí|10'],
+    ['在哪里？|tsai na li|zài nǎlǐ?|在哪儿', '洗手间|shi shou chien|xǐshǒujiān|厕所,卫生间', '这里|che li|zhèlǐ|这儿', '那里|na li|nàlǐ|那儿', '请帮帮我|ching bang bang uo|qǐng bāngbang wǒ|帮帮我'],
+    ['我喜欢|uo shi juan|wǒ xǐhuan', '我不喜欢|uo bu shi juan|wǒ bù xǐhuan', '很好吃|jen jao chr|hěn hǎochī|好吃', '我饿了|uo ö le|wǒ è le', '今天|chin tien|jīntiān']
+  ],
+  ja: [
+    ['こんにちは|kon ni chi ua|konnichiwa|今日は', 'ありがとう|a ri ga too|arigatō|有難う', 'どういたしまして|doo i ta shi mash te|dō itashimashite', 'さようなら|sa ioo na ra|sayōnara', 'おはようございます|o ja ioo go sai mas|ohayō gozaimasu|おはよう'],
+    ['はい|jai|hai', 'いいえ|ii e|iie', '分かりません|ua ka ri ma sen|wakarimasen|わかりません', 'もう一度お願いします|moo i chi do o ne gai shi mas|mō ichido onegaishimasu|もういちどおねがいします', 'すみません|su mi ma sen|sumimasen'],
+    ['私の名前は…|ua ta shi no na ma e ua|watashi no namae wa…|わたしのなまえは', 'お名前は何ですか|o na ma e ua nan des ka|onamae wa nan desu ka?|お名前はなんですか', 'はじめまして|ja yi me mash te|hajimemashite|初めまして', '…から来ました|ka ra ki mash ta|…kara kimashita', 'お元気ですか|o guen ki des ka|ogenki desu ka?', '元気です|guen ki des|genki desu|げんきです'],
+    ['…をお願いします|o o ne gai shi mas|…o onegaishimasu|お願いします', 'コーヒー|koo jii|kōhī', '水|mi su|mizu|お水,みず', 'いくらですか|i ku ra des ka|ikura desu ka?', 'これ|ko re|kore'],
+    ['一|i chi|ichi|1,いち', '二|ni|ni|2,に', '三|san|san|3,さん', '四|ion|yon|4,よん,し', '五|go|go|5,ご'],
+    ['六|ro ku|roku|6,ろく', '七|na na|nana|7,なな,しち', '八|ja chi|hachi|8,はち', '九|kiuu|kyū|9,きゅう', '十|yuu|jū|10,じゅう'],
+    ['…はどこですか|ua do ko des ka|…wa doko desu ka?|どこですか', 'トイレ|to i re|toire', 'ここ|ko ko|koko', 'あそこ|a so ko|asoko', '助けてください|ta su ke te ku da sai|tasukete kudasai|たすけてください'],
+    ['好きです|ski des|suki desu|すきです', '好きじゃないです|ski ya nai des|suki ja nai desu|すきじゃないです', 'おいしい|o i shii|oishii|美味しい', 'お腹がすきました|o na ka ga ski mash ta|onaka ga sukimashita|おなかがすきました,お腹が空きました', '今日|kioo|kyō|きょう']
+  ],
+  en: [
+    ['Hello|je lóu', 'Thank you|zenk iu||Thanks', "You're welcome|ior uél kom", 'Goodbye|gud bái||Bye', 'Good morning|gud mór ning'],
+    ['Yes|ies', 'No|nóu', "I don't understand|ai dont an der stánd", 'Again, please|a guén plis', 'Excuse me|ek skiús mi||Sorry'],
+    ['My name is…|mai néim is', "What's your name?|uats ior néim", 'Nice to meet you|náis tu mit iu', "I'm from…|aim from", 'How are you?|jáu ar iu', "I'm fine|aim fáin"],
+    ["I'd like…|aid láik", 'A coffee|a có fi', 'Water|uó ter', 'How much is it?|jau mach is it', 'This one|dis uán'],
+    ['One|uán||1', 'Two|tu||2', 'Three|zri||3', 'Four|for||4', 'Five|fáiv||5'],
+    ['Six|siks||6', 'Seven|sé ven||7', 'Eight|éit||8', 'Nine|náin||9', 'Ten|ten||10'],
+    ['Where is…?|uér is', 'The bathroom|de báz rum||The restroom', 'Here|jír', 'There|dér', 'Help me, please|jelp mi plis'],
+    ['I like it|ai láik it', "I don't like it|ai dont láik it", "It's delicious|its de lí shas", "I'm hungry|aimján gri", 'Today|tu déi']
+  ],
+  de: [
+    ['Hallo|já lo', 'Danke|dán ke', 'Bitte|bí te', 'Tschüss|chüs', 'Guten Morgen|gú ten mór guen'],
+    ['Ja|ia', 'Nein|náin', 'Ich verstehe nicht|ij fer shté e nijt', 'Noch einmal, bitte|noj áin mal bí te', 'Entschuldigung|ent shúl di gung'],
+    ['Ich heiße…|ij jái se', 'Wie heißt du?|vi jaist du', 'Freut mich|fróit mij', 'Ich komme aus…|ij kó me aus', "Wie geht's?|vi guéits", "Mir geht's gut|mir guéits gut"],
+    ['Ich möchte…|ij mój te', 'Einen Kaffee|ái nen ka fé', 'Wasser|vá ser', 'Wie viel kostet das?|vi fil kós tet das', 'Das hier|das jír'],
+    ['Eins|áins||1', 'Zwei|tsvái||2', 'Drei|drái||3', 'Vier|fir||4', 'Fünf|fünf||5'],
+    ['Sechs|seks||6', 'Sieben|sí ben||7', 'Acht|ajt||8', 'Neun|nóin||9', 'Zehn|tsen||10'],
+    ['Wo ist…?|vo ist', 'Die Toilette|di toa lé te', 'Hier|jir', 'Dort|dort', 'Helfen Sie mir, bitte|jél fen si mir bí te'],
+    ['Ich mag das|ij mak das', 'Ich mag das nicht|ij mak das nijt', 'Das ist lecker|das ist lé ker', 'Ich habe Hunger|ij já be júng er', 'Heute|jói te']
+  ],
+  it: [
+    ['Ciao|cháo', 'Grazie|grá tsie', 'Prego|pré go', 'Arrivederci|a rri ve dér chi', 'Buongiorno|buon yór no'],
+    ['Sì|si', 'No|no', 'Non capisco|non ka pís ko', 'Di nuovo, per favore|di nuó vo per fa vó re', 'Scusi|skú si||Scusa'],
+    ['Mi chiamo…|mi kiá mo', 'Come ti chiami?|kó me ti kiá mi', 'Piacere|pia ché re', 'Sono di…|só no di', 'Come stai?|kó me stái', 'Sto bene|sto bé ne'],
+    ['Vorrei…|vo rréi', 'Un caffè|un ka fé', 'Acqua|á kua', 'Quanto costa?|kuán to kós ta', 'Questo|kués to'],
+    ['Uno|ú no||1', 'Due|dú e||2', 'Tre|tre||3', 'Quattro|kuá tro||4', 'Cinque|chín kue||5'],
+    ['Sei|séi||6', 'Sette|sé te||7', 'Otto|ó to||8', 'Nove|nó ve||9', 'Dieci|dié chi||10'],
+    ["Dov'è…?|do vé", 'Il bagno|il bá ño', 'Qui|kui', 'Lì|li', 'Mi aiuti, per favore|mi a iú ti per fa vó re'],
+    ['Mi piace|mi piá che', 'Non mi piace|non mi piá che', 'È buono|e buó no', 'Ho fame|o fá me', 'Oggi|ó yi']
+  ],
+  pt: [
+    ['Oi|ói||Olá', 'Obrigado|o bri gá du||Obrigada', 'De nada|yi ná da', 'Tchau|cháu', 'Bom dia|bon yí a'],
+    ['Sim|sin', 'Não|náun', 'Não entendo|náun en tén du', 'De novo, por favor|yi nó vu por fa vór', 'Desculpa|yis kúl pa||Desculpe'],
+    ['Meu nome é…|méu nó mi é', 'Qual é o seu nome?|kuál é u séu nó mi', 'Muito prazer|múin tu pra sér', 'Eu sou de…|éu so yi', 'Tudo bem?|tú du bein', 'Estou bem|es tó bein'],
+    ['Eu quero…|éu ké ru', 'Um café|un ka fé', 'Água|á gua', 'Quanto custa?|kuán tu kús ta', 'Este aqui|és chi a kí'],
+    ['Um|un||1', 'Dois|dóis||2', 'Três|tres||3', 'Quatro|kuá tru||4', 'Cinco|sín ku||5'],
+    ['Seis|séis||6', 'Sete|sé chi||7', 'Oito|ói tu||8', 'Nove|nó vi||9', 'Dez|des||10'],
+    ['Onde fica…?|ón yi fí ka', 'O banheiro|u ba ñéi ru', 'Aqui|a kí', 'Ali|a lí', 'Me ajuda, por favor|mi a yú da por fa vór'],
+    ['Eu gosto|éu gós tu', 'Eu não gosto|éu náun gós tu', 'Está gostoso|es tá gos tó su', 'Estou com fome|es tó kon fó mi', 'Hoje|ó yi']
+  ]
+};
+// Mini conversaciones: [lección, índice] de lo que dice el profesor, lo que se le pide al alumno y qué frases de esta lección valen
+const A0_SCENES = [
+  [[[0, 0], 'Te saludo. Devuélveme el saludo.', [0]], [[0, 1], 'Te estoy dando las gracias. Contéstame: de nada.', [2]], [[0, 3], 'Me despido. Despídete tú.', [3]]],
+  [[[2, 1], 'Te voy a decir algo que todavía no conoces. Dime que no entiendes.', [2]], [[0, 0], 'Ahora pídeme que lo diga otra vez.', [3]]],
+  [[[2, 1], 'Te pregunto cómo te llamas. Contesta con tu nombre.', [0]], [[2, 4], 'Te pregunto cómo estás. Dime que estás bien.', [5]]],
+  [[[0, 0], 'Estás en una cafetería y te saludo. Pide un café.', [1]], [[0, 0], 'Pregúntame cuánto cuesta.', [3]]],
+  [[[4, 1], 'Repite el número que digo.', [1]], [[4, 4], 'Y este.', [4]]],
+  [[[5, 1], 'Repite el número que digo.', [1]], [[5, 4], 'Y este.', [4]]],
+  [[[0, 0], 'Necesitas un baño. Pregúntame dónde está.', [0, 1]], [[0, 0], 'Ahora pídeme ayuda.', [4]]],
+  [[[0, 0], 'Dime que tienes hambre.', [3]], [[0, 0], 'Pruebas algo y te encanta. Dime que está rico.', [2]]]
+];
+for (const [lang, lessons] of Object.entries(A0_WORDS)) {
+  const item = (les, i) => { const [t, pron, rd, alt] = lessons[les][i].split('|'); return I(t, A0_PLAN[les].es[i], pron, alt ? alt.split(',') : [], rd || ''); };
+  CURRICULUM[lang] = lessons.map((words, n) => ({ topic: A0_PLAN[n].topic, items: words.map((_, i) => item(n, i)) }));
+  SCENES[lang] = A0_SCENES.map((list, n) => list.map(([say, hint, ok]) => SC(item(...say).t, hint, ...ok.flatMap(i => { const it = item(n, i); return [it.t, ...it.alt]; }))));
+}
+// Antes de la primera lección, lo mínimo que conviene saber de cada idioma (se dice en español)
+const A0_INTRO = {
+  zh: 'En chino cada sílaba lleva un tono, como una pequeña melodía, y el tono cambia el significado. Hoy no te preocupes por eso: solo imita cómo suena.',
+  ja: 'El japonés suena bastante parecido a como lo leerías en español, con vocales claras. Solo imita cómo suena.',
+  de: 'En alemán algunas letras suenan distinto que en español. No las leas: escucha e imita.',
+  en: 'En inglés casi nada se pronuncia como se escribe. No lo leas: escucha e imita.'
+};
 const a0Done = () => Number(LS('a0_' + $('lang').value) || 0);
 const lessonAvailable = () => curLevel() === 'A0' && CURRICULUM[$('lang').value] && a0Done() < CURRICULUM[$('lang').value].length;
 
-const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// Sirve para cualquier escritura (también chino y japonés): quita acentos y signos
+const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 function lev(a, b) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -1133,7 +1237,8 @@ function lev(a, b) {
 }
 function matches(heardList, item) {
   const targets = [item.t, ...item.alt].map(norm).filter(Boolean);
-  return (heardList || []).some(h => { const n = norm(h); return targets.some(t => n.includes(t) || (n && 1 - lev(n, t) / Math.max(n.length, t.length) >= 0.6)); });
+  const cjk = ['zh', 'ja'].includes($('lang').value), need = cjk ? 0.5 : 0.6, flat = x => cjk ? x.replace(/ /g, '') : x;
+  return (heardList || []).some(h => { const n = flat(norm(h)); return targets.map(flat).some(t => n.includes(t) || (n && 1 - lev(n, t) / Math.max(n.length, t.length) >= need)); });
 }
 
 let lessonActive = false, lessonCmd = null;
@@ -1168,12 +1273,13 @@ async function teachItem(it, quiz) {
 }
 async function teachItem0(it, quiz) {
   currentItem = it; let silentTries = 0;
-  for (let round = 0; round < 3; round++) {
+  const rounds = ['zh', 'ja'].includes($('lang').value) && it.t.replace(/[^\p{L}]/gu, '').length <= 2 ? 2 : 3;   // una sílaba suelta se reconoce mal: menos insistencia
+  for (let round = 0; round < rounds; round++) {
     alive();
     lessonCmd = null;
     const slow = slowMode || round > 0;
     if (round === 0 && !quiz) {
-      say(it.t, `${it.es} · se pronuncia «${it.pron}»`);
+      say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es} · se pronuncia «${it.pron}»`);
       setState('speaking', 'Escucha…');
       await sayEs('Escucha.'); alive();
       await speak(it.t); alive();
@@ -1185,7 +1291,7 @@ async function teachItem0(it, quiz) {
       const sv = slowMode; slowMode = true; await speak(it.t); slowMode = sv; alive();
       await sayEs('Repite.'); alive();
     }
-    setState('listening', quiz ? 'Dilo en francés…' : 'Repite: ' + it.t + '  (' + it.pron + ')');
+    setState('listening', quiz ? `Dilo en ${L().name}…` : 'Repite: ' + it.t + '  (' + (it.rd || it.pron) + ')');
     const heard = lessonCmd ? [] : await listenOnce(quiz ? 12000 : 9000); alive();
     if (lessonCmd === 'skip') return 'skip';
     if (lessonCmd === 'repeat') { round = -1; continue; }
@@ -1212,12 +1318,22 @@ async function runLesson() {
     if (startAt > 0) { learnedNow = les.items.slice(0, startAt).map(i => i.t); await sayEs(`Retomamos tu lección ${idx + 1}, ${les.topic}, donde la dejamos.`); }
     else await sayEs(`¡Hola! Soy ${L().teacher}. Hoy es tu lección ${idx + 1}: ${les.topic}. Vamos paso a paso: yo digo una frase, te explico qué significa, y tú la repites. Sin prisa.`);
     alive();
-    const weak = [];
-    for (let i = startAt; i < les.items.length; i++) { const it = les.items[i]; if (await teachItem(it, false) === 'fail') weak.push(it); learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; setLS(pk, JSON.stringify({ les: idx, n: i + 1 })); }
+    const weak = [], lg = $('lang').value;
+    const recall = async it => { alive(); say('¿Cómo se dice…?', it.es); await sayEs(`¿Te acuerdas? ¿Cómo se dice: ${it.es}?`); alive(); await teachItem(it, true); };
+    if (idx === 0 && !startAt && A0_INTRO[lg]) { await sayEs(A0_INTRO[lg]); alive(); }
+    if (idx > 0 && !startAt) {   // primero, tres cosas de la lección anterior
+      await sayEs('Antes de empezar, recordemos la lección anterior.'); alive();
+      for (const it of [...CURRICULUM[lg][idx - 1].items].sort(() => Math.random() - 0.5).slice(0, 3)) await recall(it);
+    }
+    for (let i = startAt; i < les.items.length; i++) {
+      const it = les.items[i]; if (await teachItem(it, false) === 'fail') weak.push(it);
+      learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; setLS(pk, JSON.stringify({ les: idx, n: i + 1 }));
+      if (i % 2 === 1 && i < les.items.length - 1) await recall(les.items[i - 1]);   // vuelve a aparecer un poco después de aprenderla
+    }
     // Repaso: primero lo que costó, luego una muestra al azar
     const rest = les.items.filter(i => !weak.includes(i)).sort(() => Math.random() - 0.5).slice(0, Math.max(0, 4 - weak.length));
     if (weak.length || rest.length) {
-      alive(); await sayEs('Ahora un repaso rápido. Yo te digo el significado y tú me dices la frase en francés.');
+      alive(); await sayEs(`Ahora un repaso rápido. Yo te digo el significado y tú me dices la frase en ${L().name}.`);
       for (const it of [...weak, ...rest]) {
         alive(); say('¿Cómo se dice…?', it.es);
         await sayEs(`¿Cómo se dice: ${it.es}?`);
@@ -1287,7 +1403,7 @@ async function startCall() {
   if (engine.needLogin) { $('setupErr').textContent = ''; const u = engine.url; engine = null; return showLogin(u); }
   if (engine.sleeping) { engine = null; $('setupErr').textContent = '😴 El profesor está descansando ahora mismo. Inténtalo de nuevo en un rato.'; return; }
   $('setupErr').textContent = '';
-  ['lang', 'level', 'mode'].forEach(k => setLS(k, $(k).value));
+  ['lang', 'level', 'mode'].forEach(k => setLS(k, $(k).value)); setLS('level_' + $('lang').value, $('level').value);
   // Pedir permiso de micrófono dentro del gesto del usuario
   pcSTT = !!(engine.stt && navigator.mediaDevices?.getUserMedia && AC); sttFails = 0; voiceEndAt = 0;
   if (navigator.mediaDevices?.getUserMedia) {

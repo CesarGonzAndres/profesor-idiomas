@@ -182,9 +182,9 @@ async function probeWhisper() {
   catch { if (sttReady) log('Voz a texto no responde'); sttReady = false; }
 }
 // Pistas para que Whisper conserve las muletillas: la app las usa para saber si aún estás pensando
-const HINTS = { fr: 'Euh, alors... je pense que, hum, oui.', en: 'Um, well... I think that, uh, yes.', es: 'Eh, este... yo creo que, pues, sí.', de: 'Ähm, also... ich denke, dass, äh, ja.', it: 'Ehm, allora... penso che, beh, sì.', pt: 'Hum, então... eu acho que, né, sim.', zh: '嗯，那个……我觉得，呃，是的。', ja: 'えーと、あの……私は、その、はい。' };
+const HINTS = { fr: 'Euh, alors... je pense que, hum, oui.', en: 'Um, well... I think that, uh, yes.', es: 'Eh, este... yo creo que, pues, sí.', de: 'Ähm, also... ich denke, dass, äh, ja.', it: 'Ehm, allora... penso che, beh, sì.', pt: 'Hum, então... eu acho que, né, sim.', zh: '以下是普通话的句子。', ja: '以下は日本語の会話です。' };
 // Frases que Whisper inventa cuando solo hay ruido
-const GHOST = /^\s*[\[(♪*].*[\])♪*]\s*$|sous-titr|amara\.org|subt[ií]tulos|untertitel|sottotitoli|legendas|thank(s| you) for watching|merci d'avoir regardé|字幕|ご視聴/i;
+const GHOST = /^\s*[\[(♪*].*[\])♪*]\s*$|sous-titr|amara\.org|subt[ií]tulos|untertitel|sottotitoli|legendas|thank(s| you) for watching|merci d'avoir regardé|字幕|ご視聴|普通话的句子|日本語の会話/i;
 // Con ruido, Whisper a veces repite lo mismo sin parar
 const looped = t => /([\p{L}\p{N}]+)(?:[\s,.!?…-]+\1){6,}/iu.test(t) || /(.{2,30}?)\1{6,}/u.test(t);
 async function transcribe(wav, lang) {
