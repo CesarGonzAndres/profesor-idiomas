@@ -1,5 +1,6 @@
 // Servicio del Profesor de idiomas (corre en el PC de Cesar).
 // - Responde con Ollama (gratis) y usa OpenCode solo si Ollama falla.
+// - Convierte la voz en texto con Whisper (whisper.cpp) en este PC, para que la llamada funcione igual en cualquier navegador. El audio no se guarda.
 // - Solo acepta a quien entre con Google y sea el correo permitido.
 // - Se publica con un túnel HTTPS gratuito (cloudflared) y anuncia su dirección firmada.
 // - Las claves y el correo permitido viven en %APPDATA%\profesor-idiomas, nunca en el repositorio.
@@ -24,7 +25,9 @@ const cfg = Object.assign({
   ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
   opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, devDailyCap: 250, devOpencodeCap: 60, logKeepDays: 90, logMaxMB: 200,
-  certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
+  certsUrl: 'https://www.googleapis.com/oauth2/v3/certs',
+  // Whisper: programa y modelo en la carpeta de datos (service/instalar-voz.ps1). whisperUrl apunta a uno ya en marcha.
+  whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 4000, devSttCap: 800, sttPerIpPerMinute: 40
 }, readJSON('config.json', {}));
 const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
 if (!cfg.ntfyTopic) cfg.ntfyTopic = appTopic();
@@ -67,11 +70,11 @@ function request(urlStr, { method = 'GET', headers = {}, body, timeout = 90000 }
     if (body) req.write(body); req.end();
   });
 }
-function readBody(req, limit) {
+function readBody(req, limit, raw) {
   return new Promise((resolve, reject) => {
     let n = 0; const chunks = [];
     req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('too_large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8'))); req.on('error', reject);
+    req.on('end', () => resolve(raw ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8'))); req.on('error', reject);
   });
 }
 const hits = new Map();
@@ -148,6 +151,66 @@ async function chat(clean, preferOpencode) {
   return { status: 503, text: JSON.stringify({ error: { message: 'El profesor no está disponible ahora mismo (el modelo del PC no responde).' } }), engine: 'none' };
 }
 
+// ---------- Voz a texto (Whisper local) ----------
+let vadOn = false, sttWorked = false, silent500 = 0, whisperChild = null, sttReady = false, sttQueue = 0, sttChain = Promise.resolve();
+const whisperBase = cfg.whisperUrl || 'http://127.0.0.1:' + cfg.whisperPort;
+function findFile(dir, test, depth = 3) {
+  let found = [];
+  try { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, f.name); if (f.isDirectory()) { if (depth) found = found.concat(findFile(full, test, depth - 1)); } else if (test(f.name)) found.push(full); } } catch {}
+  return found;
+}
+async function startWhisper() {
+  if (cfg.whisperUrl) return;
+  // Si quedó uno de un arranque anterior, se usa ese
+  try { await request(whisperBase + '/', { timeout: 2000 }); setTimeout(startWhisper, 60000).unref(); return; } catch {}
+  const exe = findFile(cfg.whisperDir, n => /^whisper-server(\.exe)?$/i.test(n))[0];
+  // Si hay varios modelos, el más grande
+  const model = findFile(cfg.whisperDir, n => /^ggml-.*\.bin$/i.test(n) && !/silero/i.test(n)).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0];
+  if (!exe || !model) { setTimeout(startWhisper, 60000).unref(); return; }   // aún no está instalado
+  const vad = findFile(cfg.whisperDir, n => /^ggml-.*silero.*\.bin$/i.test(n)).find(f => fs.statSync(f).size > 500000);   // detector de voz: descarta el ruido antes de transcribir
+  let done = false;
+  const again = why => { if (done) return; done = true; sttReady = false; log('Whisper se cerró (' + why + '); reintento en 30 s'); setTimeout(startWhisper, 30000).unref(); };
+  let c; vadOn = !!vad; sttWorked = false; silent500 = 0;
+  try { c = spawn(exe, ['-m', model, '--host', '127.0.0.1', '--port', String(cfg.whisperPort), ...(vad ? ['--vad', '--vad-model', vad] : []), ...cfg.whisperArgs], { windowsHide: true, stdio: 'ignore', cwd: path.dirname(exe) }); }
+  catch (e) { return again(e.message); }
+  log('Whisper iniciado:', path.basename(model));
+  c.on('error', e => again(e.message)); c.on('exit', code => again('código ' + code));
+  whisperChild = c;
+}
+async function probeWhisper() {
+  try { const r = await request(whisperBase + '/', { timeout: 3000 }); const ok = r.status < 500; if (ok !== sttReady) log(ok ? 'Voz a texto lista' : 'Voz a texto no disponible'); sttReady = ok; }
+  catch { if (sttReady) log('Voz a texto no responde'); sttReady = false; }
+}
+// Pistas para que Whisper conserve las muletillas: la app las usa para saber si aún estás pensando
+const HINTS = { fr: 'Euh, alors... je pense que, hum, oui.', en: 'Um, well... I think that, uh, yes.', es: 'Eh, este... yo creo que, pues, sí.', de: 'Ähm, also... ich denke, dass, äh, ja.', it: 'Ehm, allora... penso che, beh, sì.', pt: 'Hum, então... eu acho que, né, sim.', zh: '嗯，那个……我觉得，呃，是的。', ja: 'えーと、あの……私は、その、はい。' };
+// Frases que Whisper inventa cuando solo hay ruido
+const GHOST = /^\s*[\[(♪*].*[\])♪*]\s*$|sous-titr|amara\.org|subt[ií]tulos|untertitel|sottotitoli|legendas|thank(s| you) for watching|merci d'avoir regardé|字幕|ご視聴/i;
+// Con ruido, Whisper a veces repite lo mismo sin parar
+const looped = t => /([\p{L}\p{N}]+)(?:[\s,.!?…-]+\1){6,}/iu.test(t) || /(.{2,30}?)\1{6,}/u.test(t);
+async function transcribe(wav, lang) {
+  const b = 'pi' + crypto.randomBytes(12).toString('hex');
+  const field = (n, v) => Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`);
+  const body = Buffer.concat([field('language', lang), field('response_format', 'verbose_json'), field('temperature', '0.0'), field('temperature_inc', '0.0'), field('suppress_nst', 'true'), ...(HINTS[lang] ? [field('prompt', HINTS[lang])] : []),
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n`), wav, Buffer.from(`\r\n--${b}--\r\n`)]);
+  const r = await request(whisperBase + '/inference', { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=' + b }, body, timeout: 30000 });
+  // Con el detector de voz, whisper-server responde 500 a un audio sin voz mientras no haya transcrito nada todavía
+  if (r.status === 500 && vadOn && !sttWorked && ++silent500 <= 5) return { text: '', confidence: 0 };
+  if (r.status !== 200) throw new Error('whisper ' + r.status);
+  sttWorked = true;
+  const j = JSON.parse(r.text);
+  const segs = Array.isArray(j.segments) ? j.segments : null;
+  const good = segs ? segs.filter(s => !((s.no_speech_prob > 0.6 && s.avg_logprob < -0.5) || s.avg_logprob < -1.3 || GHOST.test(s.text || '') || looped(s.text || ''))) : null;
+  let text = (good ? good.map(s => s.text).join('') : String(j.text || '')).replace(/\s+/g, ' ').trim();
+  if (GHOST.test(text) || looped(text) || text === HINTS[lang] || !/[\p{L}\p{N}]/u.test(text)) text = '';
+  const probs = good ? good.map(s => s.avg_logprob).filter(Number.isFinite) : [];
+  const confidence = text && probs.length ? Math.max(0.01, Math.min(1, Math.exp(probs.reduce((a, x) => a + x, 0) / probs.length))) : 0;
+  return { text, confidence: Math.round(confidence * 100) / 100 };
+}
+
+const stopWhisper = () => { try { whisperChild && whisperChild.kill(); } catch {} };
+process.on('exit', stopWhisper);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopWhisper(); process.exit(0); });
+
 // ---------- Registro de llamadas (solo en este PC; no hay ninguna ruta que lo devuelva) ----------
 const LOGDIR = path.join(DIR, 'logs');
 const cut = v => typeof v === 'string' ? v.slice(0, 1500) : (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : (typeof v === 'boolean' ? v : undefined));
@@ -178,7 +241,7 @@ pruneLogs(); setInterval(pruneLogs, 6 * 3600 * 1000).unref();
 
 // ---------- Servidor HTTP ----------
 const PORT = Number(process.env.PORT || cfg.port);
-const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine, x-dev', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
+const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine, x-dev', 'Access-Control-Max-Age': '600', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
@@ -189,7 +252,7 @@ const server = http.createServer(async (req, res) => {
     const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
     const url = req.url.split('?')[0];
 
-    if (req.method === 'GET' && url === '/health') return send(200, { ok: true });
+    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady });
 
     if (req.method === 'POST' && url === '/auth/google') {
       if (!cfg.requireLogin) return send(404, { error: { message: 'Inicio de sesión desactivado' } });
@@ -216,6 +279,26 @@ const server = http.createServer(async (req, res) => {
       try { const local = req.headers['x-prefer-engine'] === 'opencode' && dv.oc < cfg.devOpencodeCap;
         const r = await chat(clean, local); if (r.engine === 'opencode') dv.oc++; writeJSON('usage.json', usage); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
+    }
+    if (req.method === 'POST' && url === '/stt') {   // audio WAV de una frase; se transcribe y se descarta
+      if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
+      if (!sttReady) return send(503, { error: { message: 'Voz no disponible' } });
+      if (limited('stt:' + ip, cfg.sttPerIpPerMinute)) return send(429, { error: { message: 'Vas muy rápido, espera un momento' } });
+      if (sttQueue >= 6) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
+      const u = bumpUsage(); u.devs = u.devs || {};
+      const hd = String(req.headers['x-dev'] || ''), dkey = /^[a-z0-9]{6,32}$/.test(hd) ? hd : 'x';
+      const dv = u.devs[dkey] || (Object.keys(u.devs).length < 1000 ? (u.devs[dkey] = { n: 0, oc: 0 }) : (u.devs.x = u.devs.x || { n: 0, oc: 0 }));
+      if ((u.stt || 0) >= cfg.sttDailyCap || (dv.st || 0) >= cfg.devSttCap) return send(429, { error: { message: 'Llegaste al tope de práctica de hoy. ¡Vuelve mañana!' } });
+      sttQueue++;
+      try {
+        let wav; try { wav = await readBody(req, 1500000, true); } catch { return send(413, { error: { message: 'Audio demasiado largo' } }); }
+        if (wav.length < 1000 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.toString('latin1', 8, 12) !== 'WAVE') return send(400, { error: { message: 'Audio no válido' } });
+        const q = new URL(req.url, 'http://x').searchParams.get('lang') || '', lang = /^[a-z]{2}$/.test(q) ? q : 'fr';
+        u.stt = (u.stt || 0) + 1; dv.st = (dv.st || 0) + 1; writeJSON('usage.json', u);
+        const t0 = Date.now(), job = sttChain.then(() => transcribe(wav, lang)); sttChain = job.catch(() => {});   // de una en una: comparte la GPU con el modelo
+        try { const out = await job; return send(200, { ...out, ms: Date.now() - t0 }); }
+        catch (e) { log('Whisper falló:', e.message); probeWhisper(); return send(502, { error: { message: 'No pude entender el audio' } }); }
+      } finally { sttQueue--; }
     }
     if (req.method === 'POST' && url === '/warm') {   // carga el modelo en la GPU antes de la primera respuesta
       if (limited('warm:' + ip, 6)) return send(429, { error: { message: 'Demasiado rápido' } });
@@ -246,6 +329,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   log(`Servicio listo en http://127.0.0.1:${PORT} · acceso: ${cfg.requireLogin ? 'solo ' + allowedEmail + ' (Google)' : 'abierto a quien tenga la URL'} · datos en ${DIR}`);
   log('Clave pública de firma (va en la app):', JSON.stringify(JSON.parse(fs.readFileSync(path.join(DIR, 'public-key.json'), 'utf8'))));
+  startWhisper(); probeWhisper(); setInterval(probeWhisper, 4000).unref();
   if (cfg.tunnel) startTunnel();
 });
 

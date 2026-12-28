@@ -109,7 +109,7 @@ small{color:var(--mute);display:block;margin-top:8px}
       <label style="display:flex;gap:8px;align-items:center;font-size:.9rem;margin:6px 0"><input type="checkbox" id="actsBox" style="width:auto"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
-      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Tus llamadas y comentarios se guardan con tu nombre solo en el PC del profesor, para mejorar las clases.</div>
+      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Tu voz puede enviarse al PC del profesor para convertirla en texto; el audio no se guarda. El texto de tus llamadas y tus comentarios se guardan con tu nombre solo en ese PC, para mejorar las clases.</div>
       <button class="chip" id="fbBtn" style="margin-top:10px">💬 Dejar un comentario</button>
       <div id="fbBox" class="hidden" style="margin-top:8px"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?" style="width:100%"></textarea><button class="primary" id="fbSend" style="margin-top:6px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:6px"></div></div>
       <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
@@ -369,7 +369,11 @@ let sessionSummary = '', summarizing = null;
 let engine = null;
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-async function healthy(url) { try { return (await withTimeout(fetch(url + '/health'), 5000)).ok; } catch { return false; } }
+let svcSTT = false;
+async function healthy(url) {
+  try { const r = await withTimeout(fetch(url + '/health'), 5000); if (!r.ok) return false; const j = await withTimeout(r.json(), 3000).catch(() => ({})); svcSTT = !!j.stt; return true; }
+  catch { return false; }
+}
 // Busca el servicio: primero en este equipo, luego la última dirección conocida, y al final la anunciada (firmada) por el PC
 async function findService() {
   if (await healthy('http://127.0.0.1:8787')) return 'http://127.0.0.1:8787';
@@ -424,7 +428,7 @@ async function detectEngine() {
   const svc = await findService();
   if (svc) {
     const session = LS('session');
-    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1' };
+    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1', stt: svcSTT };
     return { needLogin: true, url: svc };
   }
   return { sleeping: true };
@@ -523,6 +527,168 @@ function parseReply(raw) {
 
 // ---------- Voz ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const UA = navigator.userAgent;
+const IOS = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const MOBILE = IOS || /Android|Mobile/i.test(UA) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const browserName = () => (IOS ? 'ios' : /Android/.test(UA) ? 'android' : /Windows/.test(UA) ? 'windows' : /Mac/.test(UA) ? 'mac' : 'otro') + '-' +
+  (STANDALONE ? 'app' : /CriOS/.test(UA) ? 'chrome' : /FxiOS|Firefox/.test(UA) ? 'firefox' : /Edg/.test(UA) ? 'edge' : /SamsungBrowser/.test(UA) ? 'samsung' : /Instagram|FBAN|FBAV|Line\//.test(UA) ? 'inapp' : /Chrome/.test(UA) ? 'chrome' : /Safari/.test(UA) ? 'safari' : 'otro');
+
+// ---- Voz a texto en el PC del profesor: la app graba cada frase y el PC la transcribe (Whisper). Funciona igual en cualquier navegador.
+// Si el PC no lo ofrece o falla, se usa el reconocimiento del propio navegador.
+const AC = window.AudioContext || window.webkitAudioContext;
+let pcSTT = false, sttFails = 0, voiceEndAt = 0;
+const mic = { ac: null, stream: null, src: null, node: null, mute: null, pre: [], recent: [], floor: 0.006, consumer: null, lastFrame: 0, gen: 0, opening: null };
+function unlockAudio() {   // dentro del toque del usuario: sin esto iOS deja el audio dormido
+  if (!AC) return;
+  try { if (!mic.ac || mic.ac.state === 'closed') mic.ac = new AC(); mic.ac.resume().catch(() => {}); } catch {}
+}
+function audioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }   // Safari 16.4+
+const micLive = () => !!mic.stream && mic.stream.getAudioTracks().some(t => t.readyState === 'live');
+function openMic() {
+  if (micLive()) return Promise.resolve();
+  if (mic.opening) return mic.opening;
+  const gen = mic.gen;
+  const p = mic.opening = (async () => {
+    audioSession('play-and-record');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (gen !== mic.gen) { stream.getTracks().forEach(t => t.stop()); return; }   // se cerró mientras se abría
+    unlockAudio();
+    const src = mic.ac.createMediaStreamSource(stream), node = mic.ac.createScriptProcessor(2048, 1, 1), mute = mic.ac.createGain();
+    mute.gain.value = 0;
+    node.onaudioprocess = e => micFrame(new Float32Array(e.inputBuffer.getChannelData(0)), mic.ac.sampleRate);
+    src.connect(node); node.connect(mute); mute.connect(mic.ac.destination);
+    Object.assign(mic, { stream, src, node, mute, pre: [], recent: [] });
+  })().finally(() => { if (mic.opening === p) mic.opening = null; });
+  return p;
+}
+function closeMic() {
+  mic.gen++; mic.opening = null;
+  if (mic.node) { mic.node.onaudioprocess = null; try { mic.src.disconnect(); mic.node.disconnect(); mic.mute.disconnect(); } catch {} }
+  if (mic.stream) mic.stream.getTracks().forEach(t => t.stop());
+  mic.stream = mic.src = mic.node = mic.mute = null; mic.pre = [];
+  audioSession('playback');   // en iPhone, para que la voz del profesor salga por el altavoz y a buen volumen
+}
+function micFrame(d, rate) {
+  mic.lastFrame = Date.now();
+  let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+  const rms = Math.sqrt(sum / d.length), ms = d.length / rate * 1000;
+  mic.pre.push(d); while (mic.pre.length * ms > 450) mic.pre.shift();   // lo justo antes de que empieces, para no comer la primera sílaba
+  const c = mic.consumer;
+  // Ruido continuo (calle, ventilador): lo más bajo de los últimos 3 s es ruido aunque parezca voz
+  mic.recent.push(rms); while (mic.recent.length * ms > 3000) mic.recent.shift();
+  if (mic.recent.length * ms > 2500) { const low = [...mic.recent].sort((a, b) => a - b)[Math.floor(mic.recent.length * 0.05)]; if (low > mic.floor) mic.floor = Math.min(0.05, low); }
+  if (!c || !c.buf) {   // ruido de fondo: baja rápido, sube despacio
+    mic.floor = rms < mic.floor ? mic.floor * 0.7 + rms * 0.3 : mic.floor + (rms - mic.floor) * 0.01;
+    mic.floor = Math.min(0.05, Math.max(0.0015, mic.floor));
+  }
+  if (c) c.frame(d, rms, ms, rate);
+}
+function wavBlob(chunks, rate) {   // WAV mono 16 kHz 16 bits
+  const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n);
+  let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const step = rate / 16000, len = Math.floor(n / step), v = new DataView(new ArrayBuffer(44 + len * 2));
+  const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) {
+    const a = Math.floor(i * step), b = Math.max(a + 1, Math.floor((i + 1) * step));
+    let x = 0; for (let j = a; j < b; j++) x += all[j] || 0;
+    x = Math.max(-1, Math.min(1, x / (b - a))); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([v.buffer], { type: 'audio/wav' });
+}
+const END_MS = 700, MAX_MS = 25000;
+// Se usa igual que el SpeechRecognition del navegador (start, stop, abort, onstart, onresult, onerror, onend)
+class PCRec {
+  constructor() { this.pc = true; this.lang = 'fr-FR'; this.parts = []; this.confs = []; this.inflight = 0; this.chain = Promise.resolve(); this.buf = null; this.run = 0; this.dead = false; this.ctrl = new AbortController(); }
+  start() {
+    mic.consumer = this; const t0 = Date.now();
+    openMic().then(() => {
+      if (this.dead) return;
+      this.onstart && this.onstart();
+      this.watch = setInterval(() => {   // si no llega audio, el teléfono lo tiene pausado
+        if (mic.lastFrame > t0 || Date.now() - t0 < 2500) { if (Date.now() - mic.lastFrame < 2500 && micLive()) return; }
+        if (!micLive()) { closeMic(); openMic().catch(() => {}); return; }
+        mic.ac.resume().catch(() => {});
+        if (mic.ac.state !== 'running') $('status').textContent = 'Toca el círculo para activar el micrófono';
+      }, 1500);
+    }).catch(e => { if (this.dead) return; logEv('mic_error', { msg: e.name + ': ' + e.message }); this.onerror && this.onerror({ error: 'not-allowed' }); this.end(); });
+  }
+  frame(d, rms, ms, rate) {
+    if (this.dead) return;
+    const thr = Math.max(mic.floor * 3, 0.012);
+    if (!this.buf) {
+      this.run = rms > thr ? this.run + ms : 0;
+      if (this.run >= 80) { this.buf = mic.pre.slice(); this.voiced = this.run; this.quiet = 0; this.len = this.buf.length * ms; this.told = false; this.rate = rate; }
+      return;
+    }
+    this.buf.push(d); this.len += ms;
+    if (rms > thr * 0.7) { this.voiced += ms; this.quiet = 0; lastVoiceAt = Date.now(); } else this.quiet += ms;
+    if (!this.told && this.voiced >= 250) { this.told = true; lastVoiceAt = Date.now(); this.onspeechstart && this.onspeechstart(); }
+    if (this.quiet >= END_MS || this.len >= MAX_MS) this.cut();
+  }
+  cut() {
+    const chunks = this.buf; if (!chunks) return;
+    this.buf = null; this.run = 0;
+    if (this.voiced < 250) return;   // un golpe o un ruido, no una frase
+    voiceEndAt = Date.now() - this.quiet;
+    this.inflight++; this.onprocessing && this.onprocessing();
+    const wav = wavBlob(chunks, this.rate);
+    this.chain = this.chain.then(() => this.send(wav)).catch(() => {}).then(() => { this.inflight--; this.maybeEnd(); });
+  }
+  async send(wav) {
+    const t0 = Date.now(); let err = '';
+    for (let k = 0; k < 2 && !this.dead; k++) {
+      const timer = setTimeout(() => this.ctrl.abort(), 20000);
+      try {
+        const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/stt?lang=' + this.lang.slice(0, 2), { method: 'POST', signal: this.ctrl.signal, headers: { 'content-type': 'audio/wav', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: wav });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) {
+          sttFails = 0; if (j.text) { this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
+          logEv('stt', { ms: Date.now() - t0, pc_ms: j.ms, kb: Math.round(wav.size / 1024), empty: !j.text });
+          return;
+        }
+        err = 'HTTP ' + r.status; if (r.status === 429) { this.limit = j.error?.message; break; }
+      } catch (e) { err = e.message; if (this.dead) return; if (this.ctrl.signal.aborted) break; }
+      finally { clearTimeout(timer); }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    if (this.dead) return;
+    logEv('stt_error', { msg: err }); this.failed = true;
+  }
+  maybeEnd() {
+    if (this.dead || this.inflight || this.buf) return;   // si ya seguiste hablando, se espera y va todo junto
+    if (this.failed && !this.parts.length) {
+      sttFails++;
+      this.onerror && this.onerror({ error: 'pc-stt', message: this.limit });
+      return this.end();
+    }
+    this.end(this.parts.join(' ').replace(/([^.])\.$/, '$1'));   // Whisper pone punto casi siempre: no sirve para saber si terminaste
+  }
+  end(text) {
+    if (this.dead) return;
+    this.shut();
+    if (text && this.onresult) {
+      const conf = this.confs.length ? this.confs.reduce((a, x) => a + x, 0) / this.confs.length : 0;
+      this.onresult({ results: [Object.assign([{ transcript: text, confidence: conf }], { isFinal: true })] });
+    }
+    this.onend && this.onend();
+  }
+  shut() { this.dead = true; clearInterval(this.watch); if (mic.consumer === this) mic.consumer = null; }
+  busyNow() { return this.inflight > 0 || !!(this.buf && this.told); }
+  stop() {   // «enviar ya»
+    if (this.dead) return;
+    this.cut(); if (!this.inflight) this.maybeEnd();
+  }
+  abort() { if (this.dead) return; this.shut(); this.ctrl.abort(); setTimeout(() => this.onend && this.onend(), 0); }
+}
+const canHear = () => pcSTT || !!SR;
+const newRec = () => pcSTT ? new PCRec() : new SR();
+function sttBroken() {   // el PC falló dos veces seguidas: seguimos con el reconocimiento del navegador si lo hay
+  if (sttFails < 2 || !SR) return;
+  pcSTT = false; closeMic(); logEv('stt_fallback');
+}
 let rec = null, inCall = false, muted = false, busy = false, startedAt = 0;
 let pending = '', sendTimer = null, sendNow = false, slowMode = false;
 
@@ -550,21 +716,46 @@ function addMsg(cls, text, es) {
   while ($('log').children.length > 60) $('log').firstChild.remove();
   $('log').scrollTop = $('log').scrollHeight;
 }
-let skipSpeech = false;
-function speak(text, code) {
+let skipSpeech = false, speechGen = 0, liveUtterance = null;
+const canSpeak = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+function stopSpeech() { speechGen++; if (canSpeak()) speechSynthesis.cancel(); }
+// Trozos de una o dos oraciones: Chrome corta las locuciones largas
+function speechParts(t) {
+  const out = [];
+  for (const x of t.match(/[^.!?…。！？]+[.!?…。！？]*\s*|[.!?…。！？]+/g) || [t]) { if (out.length && (out[out.length - 1] + x).length <= 160) out[out.length - 1] += x; else out.push(x); }
+  return out.map(x => x.trim()).filter(Boolean);
+}
+function sayPart(text, code) {
   return new Promise(res => {
-    if (!('speechSynthesis' in window) || !text || skipSpeech) return res();
-    code = code || L().tts;
-    const clean = text.replace(/[*_#`]/g, '').trim();
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
+    const u = liveUtterance = new SpeechSynthesisUtterance(text);   // se guarda la referencia: si no, Chrome a veces pierde el aviso de fin
     u.lang = code;
     const v = voiceFor(code); if (v) u.voice = v;
-    const isEs = code.startsWith('es');
-    u.rate = (slowMode ? 0.7 : curLevel() === 'A1' ? 0.85 : 0.95) * (isEs ? 1.05 : 1);
-    u.onend = u.onerror = () => setTimeout(res, 150);
+    u.rate = (slowMode ? 0.7 : curLevel() === 'A1' ? 0.85 : 0.95) * (code.startsWith('es') ? 1.05 : 1);
+    const t0 = Date.now(), max = 4000 + text.length * 110 / u.rate;
+    let started = false, done = false, idle = 0;
+    const fin = why => { if (done) return; done = true; clearInterval(iv); if (why) logEv('tts_problem', { msg: why, started }); res(); };
+    u.onstart = () => { started = true; };
+    u.onend = () => fin();
+    u.onerror = e => fin(['canceled', 'interrupted'].includes(e.error) ? '' : 'error ' + e.error);
+    const iv = setInterval(() => {   // si el navegador no avisa, no nos quedamos pegados en «hablando»
+      if (started && !speechSynthesis.speaking && !speechSynthesis.pending) { if (++idle >= 3) fin(); } else idle = 0;
+      if (Date.now() - t0 > max) { speechSynthesis.cancel(); fin('timeout'); }
+    }, 300);
     speechSynthesis.speak(u);
   });
+}
+async function speak(text, code) {
+  if (!canSpeak() || !text || skipSpeech) return;
+  code = code || L().tts;
+  if (mic.consumer) mic.consumer.abort();   // nunca escuchar mientras habla el profesor
+  if (pcSTT && IOS) closeMic();
+  speechSynthesis.cancel(); speechSynthesis.resume();
+  const gen = speechGen;
+  for (const part of speechParts(text.replace(/[*_#`]/g, '').trim())) {
+    if (skipSpeech || gen !== speechGen) break;
+    await sayPart(part, code);
+  }
+  await new Promise(r => setTimeout(r, 150));
 }
 const sayEs = text => speak(text, 'es-US');
 
@@ -576,9 +767,9 @@ document.addEventListener('visibilitychange', () => {
   if (!inCall) return;
   if (document.hidden) {
     try { rec && rec.abort(); } catch {}
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    stopSpeech(); if (pcSTT) closeMic();
     setState('idle', 'Llamada en pausa: vuelve a esta pestaña para continuar');
-  } else { keepAwake(); if (!busy) listen(); }
+  } else { keepAwake(); unlockAudio(); if (!busy) listen(); }
 });
 
 // Tiempo de espera tras tu última palabra antes de que el profesor responda (los aprendices hacen pausas largas al pensar)
@@ -613,7 +804,7 @@ const stallMs = k => k === 'sure' ? 800 : k === 'done' ? 1300 : 0;
 let lastVoiceAt = 0, micMeter = null;
 function startMeter(stream) {
   stopMeter();
-  if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !(window.AudioContext || window.webkitAudioContext)) { stream.getTracks().forEach(t => t.stop()); return; }
+  if (MOBILE || !AC) { stream.getTracks().forEach(t => t.stop()); return; }
   try {
     const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser(); an.fftSize = 1024;
     ac.createMediaStreamSource(stream).connect(an);
@@ -658,17 +849,18 @@ const specTimes = k => k === 'sure' ? [300, 600] : k === 'done' ? [450, 800] : [
 function armSend() {
   clearTimeout(sendTimer); clearTimeout(specTimer);
   const k = endingKind(pending);
+  const gone = pcSTT && voiceEndAt ? Date.now() - voiceEndAt : 0, left = ms => Math.max(150, ms - gone);   // con el PC, ya hubo silencio mientras transcribía
   if (specOK(pending)) {
     const [t1, t2] = specTimes(k); waitUsed = t2 + LEVEL_ADJ() / 2;
     setState('thinking', 'Te escuché…');
-    specTimer = setTimeout(() => specStart(pending), t1);
+    specTimer = setTimeout(() => specStart(pending), Math.max(0, t1 - gone));
     let extra = 0;
     const confirm = () => {
       if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 1800) { extra += 600; waitUsed += 600; sendTimer = setTimeout(confirm, 600); return; }
       if (!spec) return flushPending();
       spec.timeOk = true; if (spec.ready) commitSpec();
     };
-    sendTimer = setTimeout(confirm, waitUsed);
+    sendTimer = setTimeout(confirm, left(waitUsed));
     return;
   }
   waitUsed = silenceMs(pending); let extra = 0;
@@ -677,19 +869,26 @@ function armSend() {
     if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 4000) { extra += 700; waitUsed += 700; sendTimer = setTimeout(fire, 700); return; }   // aún se oye tu voz
     flushPending();
   };
-  sendTimer = setTimeout(fire, waitUsed);
+  sendTimer = setTimeout(fire, left(waitUsed));
 }
 
 function listen() {
   if (!inCall || muted || busy || document.hidden) return;
-  if (!SR) { setState('idle', 'Tu navegador no soporta reconocimiento de voz: escribe abajo.'); return; }
-  const me = rec = new SR();
+  if (!canHear()) { setState('idle', IOS && STANDALONE ? 'En la app instalada no puedo oírte ahora: abre la página en Safari, o escribe abajo.' : 'Ahora no puedo oírte en este navegador: escribe abajo.'); return; }
+  if (rec && rec.pc) rec.abort();
+  const me = rec = newRec();
   rec.lang = L().tts;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
   let heard = '';
   const hint = ' · toca el círculo para enviar ya';
   rec.onstart = () => !sendTimer && setState('listening', pending ? '« ' + pending + ' »' + hint : 'Te escucho… habla en ' + L().name + ', sin prisa');
+  rec.onspeechstart = () => {
+    if (!me.pc || me !== rec) return;
+    clearTimeout(sendTimer); sendTimer = null; cancelSpec();   // sigues hablando: no te interrumpo
+    setState('listening', (pending ? '« ' + pending + ' » · ' : '') + 'Te oigo…' + hint);
+  };
+  rec.onprocessing = () => { if (me === rec) $('status').textContent = (pending ? '« ' + pending + ' » · ' : '') + 'Entendiendo…'; };
   rec.onresult = e => {
     clearTimeout(sendTimer); sendTimer = null; cancelSpec();   // sigues hablando: no te interrumpo
     let t = '';
@@ -700,7 +899,7 @@ function listen() {
     if ($('orb').classList.contains('thinking') && !busy) setState('listening', '« ' + (pending + ' ' + t).trim() + ' »' + hint);
     clearTimeout(stallTimer);
     const full = (pending + ' ' + t).trim(), sm = stallMs(endingKind(full));
-    if (sm && me === rec) stallTimer = setTimeout(() => {
+    if (sm && me === rec && !me.pc) stallTimer = setTimeout(() => {
       if (!inCall || busy || me !== rec || !full) return;
       sentBy = 'stall'; waitUsed = sm;
       if (specOK(full)) { specStart(full); if (spec) { spec.timeOk = true; if (spec.ready) commitSpec(); } }
@@ -708,8 +907,12 @@ function listen() {
     }, sm);
   };
   rec.onerror = e => {
+    if (e.error !== 'no-speech' && e.error !== 'aborted') logEv('rec_error', { msg: String(e.error) });
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-      inCall = false; setState('idle', 'Permiso de micrófono denegado. Actívalo en el candado de la barra de direcciones o escribe abajo.');
+      inCall = false; setState('idle', 'No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador para esta página, o escribe abajo.');
+    } else if (e.error === 'pc-stt') {
+      addMsg('t', '⚠️ ' + (e.message || 'No pude entender ese audio. ¿Me lo repites?'));
+      if (!e.message) sttBroken();
     }
   };
   rec.onend = () => {
@@ -942,13 +1145,15 @@ const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 // Escucha una sola respuesta corta. Devuelve la lista de transcripciones posibles ([] si no hablaste, null si no hay micrófono).
 function listenOnce(maxMs = 9000) {
   return new Promise(res => {
-    if (!SR || muted) return res(null);
-    const r = rec = new SR(); let out = [], done = false;
+    if (!canHear() || muted) return res(null);
+    const r = rec = newRec(); let out = [], done = false;
     const fin = v => { if (done) return; done = true; clearTimeout(tm); try { r.abort(); } catch {} res(v); };
-    const tm = setTimeout(() => fin(out), maxMs);
+    let tm, waited = 0;
+    const limit = () => { if (r.pc && r.busyNow() && waited < 15000) { waited += 1000; tm = setTimeout(limit, 1000); } else fin(out); };   // no cortar a media frase
+    tm = setTimeout(limit, maxMs);
     r.lang = L().tts; r.interimResults = false; r.maxAlternatives = 4;
     r.onresult = e => { for (const x of e.results) for (let i = 0; i < x.length; i++) out.push(x[i].transcript); };
-    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') fin(null); };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') fin(null); else if (e.error === 'pc-stt') sttBroken(); };
     r.onend = () => fin(out);
     try { r.start(); } catch { fin(null); }
   });
@@ -988,7 +1193,7 @@ async function teachItem0(it, quiz) {
     if (heard === null) return 'nomic';
     if (heard.length) addMsg('u', heard[0]);
     if (!quiz && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
-    else if (!quiz) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 3) return 'fail'; continue; }
+    else if (!quiz && !heard.length) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 3) return 'fail'; continue; }
     if (matches(heard, it)) { await sayEs(pick(PRAISE)); alive(); return 'ok'; }
     if (quiz) { await sayEs('Se dice:'); alive(); await speak(it.t); alive(); return 'fail'; }
   }
@@ -1072,8 +1277,9 @@ async function startCall() {
   const nm = $('uname').value.trim();
   if (!nm) { $('setupErr').textContent = 'Escribe tu nombre para empezar.'; $('uname').focus(); return; }
   setLS('name', nm);
-  // Desbloquear la síntesis de voz en móviles
-  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  // Desbloquear el audio en móviles: tiene que ser dentro de este toque, antes de cualquier espera
+  unlockAudio();
+  if (canSpeak()) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
   $('setupErr').textContent = '';
   $('start').disabled = true; $('setupErr').textContent = 'Conectando…';
   engine = await detectEngine();
@@ -1083,12 +1289,13 @@ async function startCall() {
   $('setupErr').textContent = '';
   ['lang', 'level', 'mode'].forEach(k => setLS(k, $(k).value));
   // Pedir permiso de micrófono dentro del gesto del usuario
+  pcSTT = !!(engine.stt && navigator.mediaDevices?.getUserMedia && AC); sttFails = 0; voiceEndAt = 0;
   if (navigator.mediaDevices?.getUserMedia) {
-    try { startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
-    catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
+    try { if (pcSTT) await openMic(); else startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
+    catch (e) { logEv('mic_error', { msg: e.name, br: browserName() }); flushLog(); $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada. Actívalo en los ajustes del navegador para esta página.'; return; }
   }
   callLog = []; callId = rnd(); callTurns = 0; teacherDoneAt = 0; lastActTurn = 0; lastActKind = ''; lastTeacherFr = ''; actRunning = false;
-  logEv('call_start', { goal: LS('goal') || '', lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) });
+  logEv('call_start', { goal: LS('goal') || '', lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: MOBILE, br: browserName(), stt: pcSTT ? 'pc' : SR ? 'browser' : 'none' });
   history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
   $('log').innerHTML = '';
@@ -1149,19 +1356,20 @@ function hangUp() {
   stopMeter();
   inCall = false; busy = false; lessonActive = false; releaseWake();
   try { rec && rec.abort(); } catch {}
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  stopSpeech(); closeMic();
   $('call').classList.add('hidden'); $('back').classList.add('hidden');
   $('setup').classList.remove('hidden');
   renderPath(); renderStats();
 }
 
 $('orb').onclick = () => {
-  if (inCall && busy && !lessonActive && 'speechSynthesis' in window && speechSynthesis.speaking) { skipSpeech = true; logEv('interrupt'); speechSynthesis.cancel(); return; }   // cortar al profesor
+  if (inCall) unlockAudio();
+  if (inCall && busy && !lessonActive && 'speechSynthesis' in window && speechSynthesis.speaking) { skipSpeech = true; logEv('interrupt'); stopSpeech(); return; }   // cortar al profesor
   if (!inCall || busy || muted) return;
   sentBy = 'orb'; logEv('orb');
   if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
 };
-const lessonKey = cmd => { logEv('chip', { btn: 'lección:' + cmd }); lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
+const lessonKey = cmd => { logEv('chip', { btn: 'lección:' + cmd }); lessonCmd = cmd; try { rec && rec.abort(); } catch {} stopSpeech(); };
 const quick = (text, shown) => { if (inCall && !busy) { lastSend = { by: 'chip', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; logEv('chip', { btn: shown || text }); handleUser(text, shown); } };
 $('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí', '🤔 No entendí');
 $('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey('repeat'); quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
@@ -1197,7 +1405,7 @@ function sendTyped() {
   if (!t) return;
   clearPending();
   $('typed').value = '';
-  if (speechSynthesis) speechSynthesis.cancel();
+  stopSpeech();
   lastConf = 1; lastSend = { by: 'typed', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; handleUser(t);
 }
 $('send').onclick = sendTyped;
