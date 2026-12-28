@@ -122,22 +122,6 @@ small{color:var(--mute);display:block;margin-top:8px}
         <option value="free">Conversación libre</option>
         <option value="role">Situación real (café, hotel, entrevista…)</option>
       </select>
-      <label for="provider">Motor de IA</label>
-      <select id="provider">
-        <option value="auto">Automático (recomendado)</option>
-        <option value="compat">Local (Ollama, LM Studio…) · gratis</option>
-        <option value="anthropic">Claude (Anthropic) · de pago por uso</option>
-        <option value="gemini">Gemini (Google) · tiene capa gratuita</option>
-      </select>
-      <div id="urlRow" class="hidden"><label for="url">URL base (termina en /v1)</label>
-      <input type="text" id="url" placeholder="http://localhost:11434/v1">
-      <small>Ollama: <code>http://localhost:11434/v1</code> · LM Studio: <code>http://localhost:1234/v1</code>. Hay que permitir esta web en el servidor (CORS); pasos en el README. Si Chrome pregunta por acceso a la red local, acepta.</small></div>
-      <label for="key">Tu clave de API <span style="opacity:.7">(no hace falta en Local ni OpenCode)</span></label>
-      <input type="password" id="key" autocomplete="off" placeholder="Pega tu clave aquí">
-      <label for="model">Modelo</label>
-      <input type="text" id="model">
-      <small>Opciones avanzadas: normalmente no hace falta tocar nada. Las claves se guardan solo en este navegador.</small>
-      <div id="urlTest" class="hidden"><button class="icon" id="test" type="button" style="margin-top:10px">🔌 Probar conexión</button> <span id="testOut" style="font-size:.85rem"></span></div>
       </div>
     </div>
   </section>
@@ -169,8 +153,6 @@ small{color:var(--mute);display:block;margin-top:8px}
 const $ = id => document.getElementById(id);
 const LS = k => { try { return localStorage.getItem('pf_' + k); } catch { return null; } };
 const setLS = (k, v) => { try { localStorage.setItem('pf_' + k, v); } catch { /* almacenamiento lleno o bloqueado: la app sigue funcionando */ } };
-const DEFAULT_URL = { compat: 'http://localhost:11434/v1', opencode: 'http://127.0.0.1:8787/v1' };
-const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash', compat: 'gemma3:12b', opencode: 'claude-haiku-5-5' };
 
 // ---------- Idiomas ----------
 const LANGS = {
@@ -238,19 +220,10 @@ function markSession(minutes) {
 }
 
 // ---------- Ajustes ----------
-// Clave, modelo y URL se guardan por motor y al instante (no solo al llamar)
-const FIELDS = ['key', 'model', 'url'];
-const fk = (f, p) => f + '_' + (p || $('provider').value);
-function loadProviderFields() {
-  const p = $('provider').value;
-  $('key').value = LS(fk('key', p)) || '';
-  $('model').value = LS(fk('model', p)) || DEFAULT_MODEL[p];
-  $('url').value = LS(fk('url', p)) || DEFAULT_URL[p] || '';
-}
-function saveField(f) { setLS(fk(f), $(f).value.trim()); }
-FIELDS.forEach(f => $(f).addEventListener('input', () => saveField(f)));
+// Limpieza de ajustes viejos: claves, motor, modelo y URL ya no existen en la app (todo vive en el PC del profesor)
+try { for (const k of Object.keys(localStorage)) if (/^pf_(key|model|url)_|^pf_provider$/.test(k)) localStorage.removeItem(k); } catch {}
 $('goal').addEventListener('change', () => setLS('goal', $('goal').value));
-['lang', 'level', 'mode', 'provider'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
+['lang', 'level', 'mode'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
 if (navigator.storage?.persist) navigator.storage.persist();
 
 function loadSettings() {
@@ -258,16 +231,9 @@ function loadSettings() {
   $('uname').value = LS('name') || ''; $('goal').value = LS('goal') || '';
   $('level').value = LS('level') || 'A0';
   $('mode').value = LS('mode') || 'plan';
-  $('provider').value = LS('provider') || 'auto';
-  loadProviderFields();
-  syncProvider();
   renderTitle();
 }
 $('lang').onchange = () => { renderTitle(); renderStats(); pickVoice(); };
-function syncProvider() { const local = ['compat'].includes($('provider').value);
-  $('urlRow').classList.toggle('hidden', !local);
-  $('urlTest').classList.toggle('hidden', !local); }
-$('provider').onchange = () => { loadProviderFields(); syncProvider(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
 
 // ---------- Prompt de la profesora ----------
@@ -454,69 +420,30 @@ function showLogin(url) {
 }
 
 async function detectEngine() {
-  const chosen = $('provider').value;
-  if (chosen !== 'auto') return { provider: chosen, key: $('key').value.trim(), model: $('model').value.trim(), url: $('url').value.trim() };
-  // 1) Ollama en este equipo
-  try {
-    const r = await withTimeout(fetch('http://localhost:11434/v1/models'), 2000);
-    if (r.ok) {
-      const ids = ((await r.json()).data || []).map(m => m.id);
-      const model = ids.includes('gemma3:12b') ? 'gemma3:12b' : ids.find(i => !/embed/i.test(i));
-      if (model) return { provider: 'compat', key: '', model, url: 'http://localhost:11434/v1' };
-    }
-  } catch {}
-  // 2) Servicio del PC (en este mismo equipo o a través de internet), protegido con Google
+  // Siempre el servicio del PC del profesor (en este mismo equipo o a través de internet)
   const svc = await findService();
   if (svc) {
     const session = LS('session');
     if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1' };
     return { needLogin: true, url: svc };
   }
-  // 3) Una clave guardada antes en este navegador (avanzado)
-  for (const p of ['anthropic', 'gemini']) {
-    const k = LS('key_' + p);
-    if (k) return { provider: p, key: k, model: LS('model_' + p) || DEFAULT_MODEL[p], url: '' };
-  }
-  return { sleeping: !!(window.PI_CONFIG && window.PI_CONFIG.announceKey) };
+  return { sleeping: true };
 }
 
 // Llamada genérica al motor elegido. Devuelve el texto crudo.
 async function callLLM(system, msgs, maxTokens = 400, json = true, signal) {
-  const { provider, key, model, url } = engine;
-  if (provider === 'anthropic') {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST', signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: msgs.map(m => ({ role: m.role, content: m.text })) })
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error?.message || r.statusText);
-    return j.content.map(c => c.text || '').join('');
-  }
-  if (provider === 'compat' || provider === 'service') {
-    const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
-      method: 'POST', signal,
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(provider === 'service' ? { 'x-dev': devId } : {}), ...(provider === 'service' && ['B1', 'B2'].includes(curLevel()) ? { 'x-prefer-engine': 'opencode' } : {}), ...(engine.headers || {}) },
-      body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
-    });
-    const j = await r.json();
-    if (r.status === 401 && provider === 'service') { setLS('session', ''); throw new Error('Tu sesión venció. Toca Colgar y vuelve a iniciar la llamada para entrar con Google.'); }
-    if (!r.ok) throw new Error(j.error?.message || r.statusText);
-    lastModel = j.model || '';
-    return j.choices?.[0]?.message?.content || '';
-  }
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+  const { key, model, url } = engine;
+  let r;
+  try { r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: msgs.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] })),
-      generationConfig: { maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) }
-    })
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message || r.statusText);
-  return j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), 'x-dev': devId, ...(['B1', 'B2'].includes(curLevel()) ? { 'x-prefer-engine': 'opencode' } : {}), ...(engine.headers || {}) },
+    body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
+  }); } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('No pude conectar con el profesor. Revisa tu internet e inténtalo de nuevo.'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { setLS('session', ''); throw new Error('Tu sesión venció. Toca Colgar y vuelve a iniciar la llamada para entrar con Google.'); }
+  if (!r.ok) throw new Error(j.error?.message || 'El profesor no pudo responder. Inténtalo de nuevo.');
+  lastModel = j.model || '';
+  return j.choices?.[0]?.message?.content || '';
 }
 
 const asTranscript = msgs => msgs.map(m => (m.role === 'user' ? 'Alumno: ' : 'Profesor: ') + (m.role === 'user' ? m.text : parseReply(m.text).fr)).join('\n');
@@ -1152,11 +1079,9 @@ async function startCall() {
   engine = await detectEngine();
   $('start').disabled = false;
   if (engine.needLogin) { $('setupErr').textContent = ''; const u = engine.url; engine = null; return showLogin(u); }
-  if (engine.sleeping) { engine = null; $('setupErr').textContent = '😴 El profesor está dormido: el PC está apagado o sin internet. Inténtalo más tarde.'; return; }
-  if (engine.sleeping === false) { engine = null; $('setupErr').textContent = 'Todavía no hay un motor de IA disponible en este dispositivo.'; return; }
+  if (engine.sleeping) { engine = null; $('setupErr').textContent = '😴 El profesor está descansando ahora mismo. Inténtalo de nuevo en un rato.'; return; }
   $('setupErr').textContent = '';
-  ['lang', 'level', 'mode', 'provider'].forEach(k => setLS(k, $(k).value));
-  FIELDS.forEach(saveField);
+  ['lang', 'level', 'mode'].forEach(k => setLS(k, $(k).value));
   // Pedir permiso de micrófono dentro del gesto del usuario
   if (navigator.mediaDevices?.getUserMedia) {
     try { startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
@@ -1230,19 +1155,6 @@ function hangUp() {
   renderPath(); renderStats();
 }
 
-$('test').onclick = async () => {
-  const out = $('testOut'); out.textContent = 'Probando…'; out.style.color = '';
-  try {
-    const base = $('url').value.trim().replace(/\/$/, '');
-    {
-      const r = await fetch(base + '/models');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-    }
-    out.textContent = '✅ Conexión correcta'; out.style.color = 'var(--ok)';
-  } catch (e) {
-    out.textContent = '❌ No conecta (' + e.message + '). Revisa que el servidor esté encendido, la URL y el permiso CORS.'; out.style.color = 'var(--bad)';
-  }
-};
 $('orb').onclick = () => {
   if (inCall && busy && !lessonActive && 'speechSynthesis' in window && speechSynthesis.speaking) { skipSpeech = true; logEv('interrupt'); speechSynthesis.cancel(); return; }   // cortar al profesor
   if (!inCall || busy || muted) return;
