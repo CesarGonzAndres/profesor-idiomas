@@ -1,12 +1,13 @@
-// Resumen de las llamadas guardadas en este PC. Uso: node service/resumen.js [días=14] [--muestras]
+// Resumen de las llamadas guardadas en este PC. Uso: node service/resumen.js [días=14] [--muestras] [--semana] [--persona=Nombre]
+// --semana = informe semanal (últimos 7 días) pensado para leerse de corrido.
 // Lee %APPDATA%\profesor-idiomas\logs (nada sale de aquí) y escribe un informe en texto.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');
 const DIR = process.env.PI_DIR || path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'profesor-idiomas');
-const days = Number(process.argv.find(a => /^\d+$/.test(a))) || 14, muestras = process.argv.includes('--muestras');
+const semana = process.argv.includes('--semana'), days = semana ? 7 : (Number(process.argv.find(a => /^\d+$/.test(a))) || 14), muestras = process.argv.includes('--muestras');
 const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
 let ev = [];
-try { for (const f of fs.readdirSync(path.join(DIR, 'logs')).filter(f => /\.jsonl$/.test(f) && f.slice(0, 10) >= since).sort()) for (const l of fs.readFileSync(path.join(DIR, 'logs', f), 'utf8').split('\n')) { try { ev.push(JSON.parse(l)); } catch {} } } catch {}
+try { for (const f of fs.readdirSync(path.join(DIR, 'logs')).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f) && f.slice(0, 10) >= since).sort()) for (const l of fs.readFileSync(path.join(DIR, 'logs', f), 'utf8').split('\n')) { try { ev.push(JSON.parse(l)); } catch {} } } catch {}
 if (!ev.length) { console.log(`No hay llamadas guardadas en los últimos ${days} días.`); process.exit(0); }
 const by = (a, k) => a.reduce((m, e) => (m[e[k]] = (m[e[k]] || 0) + 1, m), {});
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
@@ -16,7 +17,7 @@ const starts = ev.filter(e => e.type === 'call_start'), ends = ev.filter(e => e.
 const lv = ev.filter(e => e.type === 'level'), chips = ev.filter(e => e.type === 'chip'), orbs = ev.filter(e => e.type === 'orb'), errs = ev.filter(e => e.type === 'error'), items = ev.filter(e => e.type === 'lesson_item');
 const out = [];
 const P = s => out.push(s);
-P(`RESUMEN DE LLAMADAS · últimos ${days} días (${ev[0].ts.slice(0, 10)} a ${ev[ev.length - 1].ts.slice(0, 10)})`);
+P(`${semana ? 'INFORME SEMANAL' : 'RESUMEN DE LLAMADAS'} · últimos ${days} días (${ev[0].ts.slice(0, 10)} a ${ev[ev.length - 1].ts.slice(0, 10)})`);
 P(`Llamadas: ${starts.length} · dispositivos distintos: ${new Set(ev.map(e => e.dev)).size} · turnos del alumno: ${turns.length} · minutos por llamada (mediana): ${med(ends.map(e => e.minutes)).toFixed(1)} · móvil: ${pct(starts.filter(s => s.mobile).length, starts.length)}`);
 P(`Idiomas: ${JSON.stringify(by(starts, 'lang'))} · nivel elegido: ${JSON.stringify(by(starts, 'lvl_chosen'))} · modo: ${JSON.stringify(by(starts, 'mode'))}`);
 const short = ends.filter(e => e.turns <= 1).length;
@@ -36,9 +37,9 @@ P(`  Respuestas hablando casi pegadas al profesor (<1,5 s): ${pct(quick.length, 
 const shortTurns = turns.filter(t => t.words <= 2 && t.by === 'timer');
 P(`  Turnos de 1-2 palabras enviados por tiempo: ${pct(shortTurns.length, turns.length)} (si son muchos, puede estar cortando frases a medias)`);
 P('\nAYUDAS DEL ALUMNO');
-P(`  Botones: ${JSON.stringify(by(chips, 'name'))}`);
+P(`  Botones: ${JSON.stringify(by(chips, 'btn'))}`);
 const noUnd = turns.filter(t => t.explain).length;
-P(`  "No entiendo" dicho o pulsado: ${noUnd + chips.filter(c => /entend/i.test(c.name || '')).length} · ${pct(noUnd, turns.length)} de los turnos`);
+P(`  "No entiendo" dicho o pulsado: ${noUnd + chips.filter(c => /entend/i.test(c.btn || '')).length} · ${pct(noUnd, turns.length)} de los turnos`);
 if (items.length) { const bad = items.filter(i => i.res === 'fail'); P(`\nLECCIONES GUIADAS: ${items.length} frases practicadas · fallos ${pct(bad.length, items.length)} · más difíciles: ${Object.entries(by(bad, 't')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => `${t} (${n})`).join(', ') || '-'}`); }
 P('\nSEÑALES AUTOMÁTICAS');
 const sig = [];
@@ -67,7 +68,11 @@ for (const [n, es] of Object.entries(people).sort((a, b) => b[1].length - a[1].l
   if (onlyP && !n.toLowerCase().includes(onlyP)) continue;
   const st = es.filter(e => e.type === 'call_start'), en = es.filter(e => e.type === 'call_end'), tu = es.filter(e => e.type === 'turn' && !e.quick), ac = es.filter(e => e.type === 'activity' && !e.skipped), lvs = es.filter(e => e.type === 'level');
   const first = st[0], lastLv = [...es].reverse().find(e => e.lvl)?.lvl || '-';
-  P(`  ${n} (${new Set(es.map(e => e.dev)).size} dispositivo${new Set(es.map(e => e.dev)).size > 1 ? 's' : ''}): ${st.length} llamadas · ${Math.round(en.reduce((a, e) => a + (e.minutes || 0), 0))} min · ${tu.length} turnos · idiomas ${Object.keys(by(st, 'lang')).join(',') || '-'} · nivel ${first ? first.lvl_chosen : '-'} → ${lastLv} (${lvs.length} cambios) · "no entiendo" ${pct(tu.filter(t => t.explain).length, tu.length)} · juegos acertados ${ac.length ? pct(ac.filter(a => a.ok).length, ac.length) : '-'} · último uso ${es[es.length - 1].ts.slice(0, 10)}`);
+  const rt = es.filter(e => e.type === 'rating'), sm = es.filter(e => e.type === 'summary');
+  const errs = {}; for (const e of sm) { try { for (const x of JSON.parse(e.errs || '[]')) { const k = `«${x.dijo}» → «${x.mejor}»`; errs[k] = (errs[k] || 0) + 1; } } catch {} }
+  const topErr = Object.entries(errs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, c]) => `${k}${c > 1 ? ' x' + c : ''}`);
+  P(`  ${n} (${new Set(es.map(e => e.dev)).size} dispositivo${new Set(es.map(e => e.dev)).size > 1 ? 's' : ''}): ${st.length} llamadas · ${Math.round(en.reduce((a, e) => a + (e.minutes || 0), 0))} min · ${tu.length} turnos · idiomas ${Object.keys(by(st, 'lang')).join(',') || '-'} · nivel ${first ? first.lvl_chosen : '-'} → ${lastLv} (${lvs.length} cambios) · "no entiendo" ${pct(tu.filter(t => t.explain).length, tu.length)} · juegos acertados ${ac.length ? pct(ac.filter(a => a.ok).length, ac.length) : '-'} · valoración ${rt.length ? (rt.reduce((a, r) => a + r.v, 0) / rt.length).toFixed(1) + '/3 (' + rt.length + ')' : '-'} · objetivo ${(st.find(c => c.goal) || {}).goal || '-'} · último uso ${es[es.length - 1].ts.slice(0, 10)}`);
+  if (topErr.length) P(`      errores frecuentes: ${topErr.join(' | ')}`);
 }
 try {
   const fb = fs.readFileSync(path.join(DIR, 'logs', 'comentarios.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(c => c.ts.slice(0, 10) >= since && (!onlyP || (c.name || '').toLowerCase().includes(onlyP)));

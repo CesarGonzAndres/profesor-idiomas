@@ -23,7 +23,7 @@ const cfg = Object.assign({
   port: 8787, allowedOrigin: 'https://cesargonzandres.github.io',
   ollamaUrl: 'http://127.0.0.1:11434/v1/chat/completions', ollamaModel: 'gemma3:12b',
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
-  opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, logKeepDays: 90, logMaxMB: 200,
+  opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, devDailyCap: 250, devOpencodeCap: 60, logKeepDays: 90, logMaxMB: 200,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs'
 }, readJSON('config.json', {}));
 const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
@@ -50,7 +50,7 @@ const opencodeKey = () => (process.env.OPENCODE_API_KEY || (() => { try { return
 let usage = readJSON('usage.json', { date: '', total: 0, opencode: 0 });
 function bumpUsage(kind) {
   const d = new Date().toISOString().slice(0, 10);
-  if (usage.date !== d) usage = { date: d, total: 0, opencode: 0 };
+  if (usage.date !== d) usage = { date: d, total: 0, opencode: 0, devs: {} };
   if (kind) { usage.total++; if (kind === 'opencode') usage.opencode++; writeJSON('usage.json', usage); }
   return usage;
 }
@@ -160,7 +160,7 @@ function writeLog(b, ip) {
   try { fs.mkdirSync(LOGDIR, { recursive: true }); if (fs.existsSync(file) && fs.statSync(file).size > 20 * 1024 * 1024) return; } catch { return; }
   const lines = b.events.slice(0, 40).map(e => {
     const o = { ts: new Date().toISOString(), dev, call, ipH, ...(name ? { name } : {}) };
-    for (const [k, v] of Object.entries(e || {})) { if (/^[a-z_]{1,30}$/.test(k)) { const c = cut(v); if (c !== undefined) o[k] = c; } }
+    for (const [k, v] of Object.entries(e || {})) { if (/^[a-z_]{1,30}$/.test(k) && !['ts', 'dev', 'call', 'ipH', 'name'].includes(k)) { const c = cut(v); if (c !== undefined) o[k] = c; } }
     return JSON.stringify(o);
   });
   try { fs.appendFileSync(file, lines.join('\n') + '\n'); } catch (e) { log('No pude guardar el registro:', e.message); }
@@ -178,7 +178,7 @@ pruneLogs(); setInterval(pruneLogs, 6 * 3600 * 1000).unref();
 
 // ---------- Servidor HTTP ----------
 const PORT = Number(process.env.PORT || cfg.port);
-const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
+const cors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, authorization, x-prefer-engine, x-dev', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
@@ -206,9 +206,15 @@ const server = http.createServer(async (req, res) => {
       if (bumpUsage().total >= cfg.dailyCap) return send(429, { error: { message: 'Se alcanzó el tope diario de uso' } });
       if (inflight >= cfg.maxConcurrent) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
       let clean; try { clean = cleanBody(await readBody(req, 100000)); } catch (e) { return send(400, { error: { message: 'Petición no válida' } }); }
+      // Tope por persona (dispositivo): nadie agota el uso de todos
+      const hd = String(req.headers['x-dev'] || ''), dkey = /^[a-z0-9]{6,32}$/.test(hd) ? hd : 'x';
+      usage.devs = usage.devs || {};
+      const dv = usage.devs[dkey] || (Object.keys(usage.devs).length < 1000 ? (usage.devs[dkey] = { n: 0, oc: 0 }) : (usage.devs.x = usage.devs.x || { n: 0, oc: 0 }));
+      if (dv.n >= cfg.devDailyCap) return send(429, { error: { message: 'Llegaste al tope de práctica de hoy. ¡Vuelve mañana!' } });
+      dv.n++;
       inflight++;
-      try { const local = req.headers['x-prefer-engine'] === 'opencode';
-        const r = await chat(clean, local); return send(r.status, r.text, { 'x-engine': r.engine }); }
+      try { const local = req.headers['x-prefer-engine'] === 'opencode' && dv.oc < cfg.devOpencodeCap;
+        const r = await chat(clean, local); if (r.engine === 'opencode') dv.oc++; writeJSON('usage.json', usage); return send(r.status, r.text, { 'x-engine': r.engine }); }
       finally { inflight--; }
     }
     if (req.method === 'POST' && url === '/warm') {   // carga el modelo en la GPU antes de la primera respuesta
@@ -220,7 +226,7 @@ const server = http.createServer(async (req, res) => {
       if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
       if (limited('fb:' + ip, 5)) return send(429, { error: { message: 'Demasiados comentarios seguidos, espera un momento' } });
       let b; try { b = JSON.parse(await readBody(req, 6000)); } catch { return send(400, { error: { message: 'Petición no válida' } }); }
-      const clean = (v, n) => String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, n);
+      const clean = (v, n) => String(v || '').replace(/[\u0000-\u0008\u000b-\u001f<>]/g, '').trim().slice(0, n);
       const text = clean(b.text, 1000); if (!text) return send(400, { error: { message: 'Escribe algo primero' } });
       const file = path.join(LOGDIR, 'comentarios.jsonl');
       try { fs.mkdirSync(LOGDIR, { recursive: true }); if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) return send(503, { error: { message: 'Buzón lleno' } });

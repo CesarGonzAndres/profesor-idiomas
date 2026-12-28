@@ -64,6 +64,12 @@ small{color:var(--mute);display:block;margin-top:8px}
 .act .tok{text-align:center;padding:8px 12px}
 .act .tok.used{opacity:.25;pointer-events:none}
 .act .note{font-size:.85rem;color:var(--mute);margin-top:6px;min-height:1.2em}
+.flag{display:inline-block;width:30px;height:20px;border-radius:4px;overflow:hidden;vertical-align:-4px;margin-right:8px;box-shadow:0 0 0 1px #0004;flex:0 0 auto}
+.flag svg{display:block;width:100%;height:100%}
+.pick{width:100%;display:flex;align-items:center;justify-content:space-between;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit;text-align:left}
+.picklist{margin-top:4px;border:1px solid #3a4c7d;border-radius:10px;background:#14213d;overflow:hidden}
+.picklist button{display:flex;align-items:center;width:100%;padding:11px;background:none;color:var(--ink);font:inherit;text-align:left}
+.picklist button:hover,.picklist button.sel{background:#2c4a85}
 .err{color:var(--bad);font-size:.9rem;margin-top:8px}
 </style>
 </head>
@@ -80,15 +86,17 @@ small{color:var(--mute);display:block;margin-top:8px}
       <label for="uname">Tu nombre</label>
       <input type="text" id="uname" maxlength="30" placeholder="¿Cómo te llamas?" autocomplete="given-name">
       <label for="lang">Idioma a practicar</label>
-      <select id="lang">
-        <option value="fr">🇫🇷 Francés</option>
-        <option value="zh">🇨🇳 Chino mandarín</option>
-        <option value="en">🇬🇧 Inglés</option>
-        <option value="de">🇩🇪 Alemán</option>
-        <option value="it">🇮🇹 Italiano</option>
-        <option value="pt">🇧🇷 Portugués</option>
-        <option value="ja">🇯🇵 Japonés</option>
+      <select id="lang" class="hidden">
+        <option value="fr">Francés</option>
+        <option value="zh">Chino mandarín</option>
+        <option value="en">Inglés (EE. UU.)</option>
+        <option value="de">Alemán</option>
+        <option value="it">Italiano</option>
+        <option value="pt">Portugués (Brasil)</option>
+        <option value="ja">Japonés</option>
       </select>
+      <button type="button" class="pick" id="langBtn" aria-haspopup="listbox"></button>
+      <div class="picklist hidden" id="langList" role="listbox"></div>
       <label for="level">Tu nivel</label>
       <select id="level">
         <option value="A0">Desde cero (no sé nada)</option>
@@ -106,6 +114,8 @@ small{color:var(--mute);display:block;margin-top:8px}
       <div id="fbBox" class="hidden" style="margin-top:8px"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?" style="width:100%"></textarea><button class="primary" id="fbSend" style="margin-top:6px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:6px"></div></div>
       <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
       <div id="advanced" class="hidden">
+      <label for="goal">Mi objetivo (opcional)</label>
+      <select id="goal"><option value="">Sin objetivo</option><option value="travel">Viajar</option><option value="work">Trabajo</option><option value="study">Estudios</option><option value="fun">Por gusto</option></select>
       <label for="mode">Tipo de práctica</label>
       <select id="mode">
         <option value="plan">Lección del día (plan de 30 días)</option>
@@ -166,14 +176,42 @@ const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-2.5-flash
 const LANGS = {
   fr: { name: 'francés', flag: '🇫🇷', teacher: 'Madame Claire', tts: 'fr-FR', extra: 'Tutea al alumno (tu).' },
   zh: { name: 'chino mandarín', flag: '🇨🇳', teacher: 'Lǎoshī Mei (美老师)', tts: 'zh-CN', extra: 'Escribe en caracteres simplificados. En el campo "es" incluye siempre el pinyin con tonos de lo que dices y su traducción. Introduce los tonos poco a poco y practica pronunciación.' },
-  en: { name: 'inglés', flag: '🇬🇧', teacher: 'Teacher Emma', tts: 'en-US', extra: '' },
+  en: { name: 'inglés estadounidense', flag: '', teacher: 'Teacher Emma', tts: 'en-US', extra: 'Usa inglés de Estados Unidos (American English): ortografía (color, center, favorite, traveling), vocabulario (apartment, elevator, truck, cookie, vacation, soccer) y expresiones estadounidenses, no británicas.' },
   de: { name: 'alemán', flag: '🇩🇪', teacher: 'Frau Anna', tts: 'de-DE', extra: '' },
   it: { name: 'italiano', flag: '🇮🇹', teacher: 'Maestra Giulia', tts: 'it-IT', extra: '' },
   pt: { name: 'portugués', flag: '🇧🇷', teacher: 'Professora Ana', tts: 'pt-BR', extra: '' },
   ja: { name: 'japonés', flag: '🇯🇵', teacher: 'Yuki-sensei', tts: 'ja-JP', extra: 'Usa kana y kanji sencillos. En el campo "es" incluye el romaji y la traducción.' }
 };
 const L = () => LANGS[$('lang').value];
-function renderTitle() { $('title').textContent = `${L().flag} ${L().teacher}`; }
+// Banderas como imágenes SVG (Windows no dibuja los emojis de bandera: salen como letras)
+const star = (cx, cy, R, r, rot = -90) => Array.from({ length: 10 }, (_, i) => { const a = (rot + i * 36) * Math.PI / 180, q = i % 2 ? r : R; return (cx + q * Math.cos(a)).toFixed(2) + ',' + (cy + q * Math.sin(a)).toFixed(2); }).join(' ');
+const FLAG_SVG = {
+  fr: '<rect width="10" height="20" fill="#0055A4"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#EF4135"/>',
+  de: '<rect width="30" height="6.67" fill="#000"/><rect y="6.67" width="30" height="6.67" fill="#DD0000"/><rect y="13.33" width="30" height="6.67" fill="#FFCE00"/>',
+  it: '<rect width="10" height="20" fill="#009246"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#CE2B37"/>',
+  jp: '<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#BC002D"/>',
+  cn: '<rect width="30" height="20" fill="#DE2910"/><polygon fill="#FFDE00" points="' + star(6, 6, 3.6, 1.45) + '"/>' + [[11.5, 2.5], [13.5, 4.8], [13.5, 7.8], [11.5, 10]].map(([x, y]) => '<polygon fill="#FFDE00" points="' + star(x, y, 1.1, 0.45, -90) + '"/>').join(''),
+  us: Array.from({ length: 13 }, (_, i) => `<rect y="${(i * 20 / 13).toFixed(2)}" width="30" height="${(20 / 13 + 0.02).toFixed(2)}" fill="${i % 2 ? '#fff' : '#B22234'}"/>`).join('') + '<rect width="13" height="10.77" fill="#3C3B6E"/>' + [0, 1, 2, 3].flatMap(r => [0, 1, 2, 3, 4].map(c => `<circle cx="${(1.6 + c * 2.4 + (r % 2 ? 1.2 : 0)).toFixed(1)}" cy="${(1.5 + r * 2.5).toFixed(1)}" r="0.6" fill="#fff"/>`)).join(''),
+  pt: '<rect width="30" height="20" fill="#009C3B"/><polygon points="15,2.2 27.5,10 15,17.8 2.5,10" fill="#FFDF00"/><circle cx="15" cy="10" r="4.6" fill="#002776"/><path d="M10.6 9.2 Q15 7.6 19.4 10.9" stroke="#fff" stroke-width="0.9" fill="none"/>'
+};
+FLAG_SVG.zh = FLAG_SVG.cn; FLAG_SVG.ja = FLAG_SVG.jp;
+const flagHTML = code => `<span class="flag" aria-hidden="true"><svg viewBox="0 0 30 20" preserveAspectRatio="none">${FLAG_SVG[code === 'en' ? 'us' : code] || ''}</svg></span>`;
+function renderTitle() { $('title').innerHTML = flagHTML($('lang').value); $('title').appendChild(document.createTextNode(L().teacher)); renderLangBtn(); }
+const LANG_LABEL = { fr: 'Francés', zh: 'Chino mandarín', en: 'Inglés (EE. UU.)', de: 'Alemán', it: 'Italiano', pt: 'Portugués (Brasil)', ja: 'Japonés' };
+function renderLangBtn() {
+  const code = $('lang').value, b = $('langBtn'); b.innerHTML = '<span style="display:flex;align-items:center">' + flagHTML(code) + '</span>';
+  b.firstChild.appendChild(document.createTextNode(LANG_LABEL[code])); const caret = document.createElement('span'); caret.textContent = '▾'; caret.style.opacity = '.6'; b.appendChild(caret);
+}
+function buildLangList() {
+  const box = $('langList'); box.textContent = '';
+  for (const code of Object.keys(LANG_LABEL)) {
+    const it = document.createElement('button'); it.type = 'button'; it.setAttribute('role', 'option'); it.innerHTML = flagHTML(code); it.appendChild(document.createTextNode(LANG_LABEL[code]));
+    if (code === $('lang').value) it.classList.add('sel');
+    it.onclick = () => { $('lang').value = code; $('lang').dispatchEvent(new Event('change')); box.classList.add('hidden'); buildLangList(); };
+    box.appendChild(it);
+  }
+}
+$('langBtn').onclick = () => { buildLangList(); $('langList').classList.toggle('hidden'); };
 
 // ---------- Progreso ----------
 function today() { return new Date().toISOString().slice(0, 10); }
@@ -211,12 +249,13 @@ function loadProviderFields() {
 }
 function saveField(f) { setLS(fk(f), $(f).value.trim()); }
 FIELDS.forEach(f => $(f).addEventListener('input', () => saveField(f)));
+$('goal').addEventListener('change', () => setLS('goal', $('goal').value));
 ['lang', 'level', 'mode', 'provider'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
 if (navigator.storage?.persist) navigator.storage.persist();
 
 function loadSettings() {
   $('lang').value = LS('lang') || 'fr';
-  $('uname').value = LS('name') || '';
+  $('uname').value = LS('name') || ''; $('goal').value = LS('goal') || '';
   $('level').value = LS('level') || 'A0';
   $('mode').value = LS('mode') || 'plan';
   $('provider').value = LS('provider') || 'auto';
@@ -323,13 +362,14 @@ function renderPath() {
 let learnedNow = [];
 function systemPrompt() {
   const level = curLevel(), mode = $('mode').value, day = progress().day || 1;
+  const goalTxt = { travel: 'viajar', work: 'su trabajo', study: 'sus estudios', fun: 'disfrutar del idioma' }[LS('goal')] || '';
   const lg = L();
   const modeText = {
     plan: 'Si el alumno trae un tema propio, ese tema manda y el plan queda en pausa. ' + (level === 'A0' ? `Plan desde cero: avanza muy despacio, de saludo en saludo; recuerda que cada turno enseña UNA sola expresión nueva.` : `Hoy es el DÍA ${day} de 30. Tema: "${DAY_TOPICS[Math.min(day, 30) - 1]}" (adáptalo al nivel ${level}). Estructura de la clase, un paso por turno, sin anunciarla: 1) charla de bienvenida de 1-2 turnos (retoma algo de las notas del alumno si las hay); 2) presenta el tema con una situación real y 3 expresiones útiles como máximo; 3) práctica guiada: que las use él, con sus propias palabras; 4) juego de rol de la situación, tú haces el personaje; 5) cierre: repaso rápido de lo aprendido, un error recurrente y qué verán la próxima vez.`),
     free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
     role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
   }[mode];
-  return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante${(LS('name') || '').trim() ? ' que se llama ' + LS('name').trim().replace(/[^\p{L} \-]/gu, '').slice(0, 30) : ''} (nivel ${level}) que quiere practicar su speaking. ${lg.extra}
+  return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante${(LS('name') || '').trim() ? ' que se llama ' + LS('name').trim().replace(/[^\p{L} \-]/gu, '').slice(0, 30) : ''} (nivel ${level}) que quiere practicar su speaking.${goalTxt ? ` Aprende para ${goalTxt}: cuando propongas temas o situaciones, elige las que le sirvan para eso.` : ''} ${lg.extra}
 ${modeText}
 
 PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
@@ -456,7 +496,7 @@ async function callLLM(system, msgs, maxTokens = 400, json = true, signal) {
   if (provider === 'compat' || provider === 'service') {
     const r = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST', signal,
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(provider === 'service' && ['B1', 'B2'].includes(curLevel()) ? { 'x-prefer-engine': 'opencode' } : {}), ...(engine.headers || {}) },
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}), ...(provider === 'service' ? { 'x-dev': devId } : {}), ...(provider === 'service' && ['B1', 'B2'].includes(curLevel()) ? { 'x-prefer-engine': 'opencode' } : {}), ...(engine.headers || {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role: m.role, content: m.text }))] })
     });
     const j = await r.json();
@@ -781,6 +821,7 @@ async function handleUser(text, shown, s) {
     if (!ex) history.push({ role: 'user', text }, { role: 'assistant', text: r.raw });
     if (!artificial) observe(text, r, !!ex);
     callTurns++;
+    if (!artificial) { callLog.push({ u: text.slice(0, 300), fr: r.fr.slice(0, 200), ex: (r.ex || '').slice(0, 200) }); if (callLog.length > 24) callLog.shift(); }
     logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
     const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', r.fr, r.es);
@@ -803,7 +844,7 @@ async function handleUser(text, shown, s) {
 
 
 // ---------- Actividades interactivas (las arma el código con lo que se está viendo: la respuesta correcta sale de ahí, no de adivinar) ----------
-let lastChoiceT = '', lastActTurn = 0, lastActKind = '', lastTeacherFr = '', actRunning = false;
+let callLog = [], lastChoiceT = '', lastActTurn = 0, lastActKind = '', lastTeacherFr = '', actRunning = false;
 const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 function allPairs() {
   const lang = $('lang').value, seen = new Set(learnedNow), out = [];
@@ -1100,6 +1141,7 @@ async function runLesson() {
 }
 
 async function startCall() {
+  closeSummary();
   const nm = $('uname').value.trim();
   if (!nm) { $('setupErr').textContent = 'Escribe tu nombre para empezar.'; $('uname').focus(); return; }
   setLS('name', nm);
@@ -1120,8 +1162,8 @@ async function startCall() {
     try { startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
     catch { $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada.'; return; }
   }
-  callId = rnd(); callTurns = 0; teacherDoneAt = 0; lastActTurn = 0; lastActKind = ''; lastTeacherFr = ''; actRunning = false;
-  logEv('call_start', { lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) });
+  callLog = []; callId = rnd(); callTurns = 0; teacherDoneAt = 0; lastActTurn = 0; lastActKind = ''; lastTeacherFr = ''; actRunning = false;
+  logEv('call_start', { goal: LS('goal') || '', lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) });
   history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
   $('log').innerHTML = '';
@@ -1137,10 +1179,48 @@ async function startCall() {
   const first = $('log').querySelector('.msg.u'); if (first) first.remove();
 }
 
+// ---------- Resumen al colgar, carita de valoración y objetivo ----------
+function closeSummary() { const c = $('sumCard'); if (c) c.remove(); }
+async function showSummary(minutes, turns) {
+  closeSummary();
+  const card = document.createElement('div'); card.id = 'sumCard'; card.className = 'panel'; card.style.marginBottom = '12px';
+  const mk = (tag, txt, st) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (st) e.style.cssText = st; return e; };
+  const head = mk('div', '', 'display:flex;justify-content:space-between;align-items:center');
+  head.append(mk('b', `Resumen de tu clase · ${Math.max(1, Math.round(minutes))} min · ${turns} intercambios`), (() => { const x = mk('button', '✕', 'background:none;color:var(--mute);padding:2px 8px'); x.onclick = closeSummary; return x; })());
+  const body = mk('div', 'Preparando tu resumen…', 'margin:8px 0;font-size:.92rem;color:var(--mute)');
+  const ask = mk('div', '', 'margin-top:8px'); ask.append(mk('div', '¿Cómo estuvo la clase?', 'font-size:.85rem;color:var(--mute);margin-bottom:4px'));
+  const faces = mk('div', '', 'display:flex;gap:10px');
+  [['😕', 1], ['🙂', 2], ['😀', 3]].forEach(([f, v]) => { const b = mk('button', f, 'font-size:1.6rem;background:var(--card);border-radius:12px;padding:6px 14px'); b.onclick = () => { logEv('rating', { v }); flushLog(); faces.textContent = '¡Gracias!'; faces.style.color = 'var(--ok)'; }; faces.appendChild(b); });
+  ask.appendChild(faces);
+  card.append(head, body, ask);
+  if (!LS('goal')) {
+    const g = mk('div', '', 'margin-top:10px'); g.append(mk('div', '¿Para qué estudias? (opcional, ayuda a elegir temas)', 'font-size:.85rem;color:var(--mute);margin-bottom:4px'));
+    const row = mk('div', '', 'display:flex;gap:6px;flex-wrap:wrap');
+    [['✈️ Viajar', 'travel'], ['💼 Trabajo', 'work'], ['📚 Estudios', 'study'], ['🎉 Por gusto', 'fun']].forEach(([t, v]) => { const b = mk('button', t, 'background:var(--card);border-radius:999px;padding:6px 12px;font-size:.9rem'); b.onclick = () => { setLS('goal', v); $('goal').value = v; g.remove(); }; row.appendChild(b); });
+    g.appendChild(row); card.appendChild(g);
+  }
+  $('setup').insertBefore(card, $('setup').firstChild);
+  const pairs = allPairs().slice(-3).map(p => `${p.t} = ${p.es}`);
+  const render = (j) => {
+    body.textContent = ''; body.style.color = 'var(--ink)';
+    const add = (title, lines) => { if (!lines.length) return; body.appendChild(mk('div', title, 'margin-top:6px;font-weight:600;color:var(--acc)')); lines.forEach(l => body.appendChild(mk('div', l, 'margin-top:2px'))); };
+    if (j.bien) add('Lo que hiciste bien', [j.bien]);
+    add('Errores para corregir', (j.errores || []).map(e => `«${e.dijo}» → «${e.mejor}»${e.por_que ? ' · ' + e.por_que : ''}`));
+    add('3 frases para repasar', j.repasar && j.repasar.length ? j.repasar : pairs);
+    if (!body.childNodes.length) body.textContent = '¡Buena práctica! Vuelve pronto.';
+  };
+  try {
+    const name = L().name, tr = callLog.map(t => `Alumno: ${t.u}${t.ex ? ' [corrección del profesor: ' + t.ex + ']' : ''}`).join('\n');
+    const raw = await callLLM(`Eres un profesor de ${name} que habla español. Analiza SOLO lo que dijo el alumno en esta clase. Responde solo JSON válido: {"bien":"una frase breve en español sobre lo que hizo bien","errores":[{"dijo":"lo que dijo","mejor":"cómo se dice bien","por_que":"explicación muy breve en español"}],"repasar":["frase en ${name} = significado en español"]}. Máximo 3 errores, los más repetidos o importantes (lista vacía si no hubo errores claros). Exactamente 3 frases en "repasar", útiles y vistas en la clase.`, [{ role: 'user', text: tr }], 600, true);
+    const m = raw.match(/\{[\s\S]*\}/), j = JSON.parse(m[0]);
+    const clean = { bien: String(j.bien || '').slice(0, 200), errores: (Array.isArray(j.errores) ? j.errores : []).filter(e => e && e.dijo && e.mejor && norm(String(e.dijo)) !== norm(String(e.mejor))).slice(0, 3).map(e => ({ dijo: String(e.dijo).slice(0, 120), mejor: String(e.mejor).slice(0, 120), por_que: String(e.por_que || '').slice(0, 160) })), repasar: (Array.isArray(j.repasar) ? j.repasar : []).map(x => String(x).slice(0, 120)).slice(0, 3) };
+    render(clean); logEv('summary', { errs: JSON.stringify(clean.errores).slice(0, 1200), n: clean.errores.length }); flushLog();
+  } catch { render({ repasar: [] }); }
+}
 let suppressPop = false;
 function hangUp() {
   try { if (inCall && window.history.state && window.history.state.call) { suppressPop = true; window.history.back(); } } catch {}
-  if (inCall) { logEv('call_end', { minutes: (Date.now() - startedAt) / 60000, turns: callTurns, lvl: curLevel() }); markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
+  if (inCall) { const mins = (Date.now() - startedAt) / 60000, tn = callTurns; setTimeout(() => { if (tn >= 3 && !inCall) showSummary(mins, tn); }, 400); logEv('call_end', { minutes: mins, turns: callTurns, lvl: curLevel() }); markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
   stopMeter();
   inCall = false; busy = false; lessonActive = false; releaseWake();
   try { rec && rec.abort(); } catch {}
@@ -1169,8 +1249,8 @@ $('orb').onclick = () => {
   sentBy = 'orb'; logEv('orb');
   if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
 };
-const lessonKey = cmd => { logEv('chip', { name: 'lección:' + cmd }); lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
-const quick = (text, shown) => { if (inCall && !busy) { lastSend = { by: 'chip', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; logEv('chip', { name: shown || text }); handleUser(text, shown); } };
+const lessonKey = cmd => { logEv('chip', { btn: 'lección:' + cmd }); lessonCmd = cmd; try { rec && rec.abort(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); };
+const quick = (text, shown) => { if (inCall && !busy) { lastSend = { by: 'chip', wait: 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0 }; logEv('chip', { btn: shown || text }); handleUser(text, shown); } };
 $('cNo').onclick = () => lessonActive ? lessonKey('explain') : quick('No entendí', '🤔 No entendí');
 $('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey('repeat'); quick('Habla más despacio y con frases más simples, por favor.', '🐢 Más despacio'); };
 $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
