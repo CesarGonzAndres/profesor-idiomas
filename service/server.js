@@ -181,8 +181,9 @@ async function probeWhisper() {
   try { const r = await request(whisperBase + '/', { timeout: 3000 }); const ok = r.status < 500; if (ok !== sttReady) log(ok ? 'Voz a texto lista' : 'Voz a texto no disponible'); sttReady = ok; }
   catch { if (sttReady) log('Voz a texto no responde'); sttReady = false; }
 }
-// Pistas para que Whisper conserve las muletillas: la app las usa para saber si aún estás pensando
-const HINTS = { fr: 'Euh, alors... je pense que, hum, oui.', en: 'Um, well... I think that, uh, yes.', es: 'Eh, este... yo creo que, pues, sí.', de: 'Ähm, also... ich denke, dass, äh, ja.', it: 'Ehm, allora... penso che, beh, sì.', pt: 'Hum, então... eu acho que, né, sim.', zh: '以下是普通话的句子。', ja: '以下は日本語の会話です。' };
+// Sin pista de contexto salvo en chino (para que escriba en caracteres simplificados):
+// la pista con muletillas hacía que en el PC cambiara o se comiera palabras.
+const HINTS = { zh: '以下是普通话的句子。' };
 // Frases que Whisper inventa cuando solo hay ruido
 const GHOST = /^\s*[\[(♪*].*[\])♪*]\s*$|sous-titr|amara\.org|subt[ií]tulos|untertitel|sottotitoli|legendas|thank(s| you) for watching|merci d'avoir regardé|字幕|ご視聴|普通话的句子|日本語の会話/i;
 // Con ruido, Whisper a veces repite lo mismo sin parar
