@@ -26,8 +26,6 @@ const cfg = Object.assign({
   opencodeUrl: 'https://opencode.ai/inference/openai/v1/chat/completions', opencodeModel: 'claude-haiku-5-5',
   opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, devDailyCap: 250, devOpencodeCap: 60, logKeepDays: 90, logMaxMB: 200,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs',
-  // Prueba de voz a voz (live.html): el navegador habla directo con Gemini usando un permiso de un solo uso
-  geminiUrl: 'https://generativelanguage.googleapis.com', geminiModel: '', geminiVoice: 'Aoede', liveDailyCap: 60, devLiveCap: 25,
   // Whisper: programa y modelo en la carpeta de datos (service/instalar-voz.ps1). whisperUrl apunta a uno ya en marcha.
   whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 4000, devSttCap: 800, sttPerIpPerMinute: 40
 }, readJSON('config.json', {}));
@@ -216,39 +214,6 @@ const stopWhisper = () => { try { whisperChild && whisperChild.kill(); } catch {
 process.on('exit', stopWhisper);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopWhisper(); process.exit(0); });
 
-// ---------- Voz a voz (Gemini Live), en prueba ----------
-// La clave queda en gemini.key en este PC; al navegador solo va un permiso de un solo uso con la configuración fija.
-const geminiKey = () => (process.env.GEMINI_API_KEY || (() => { for (const f of ['gemini.key', 'gemini.key.txt']) { try { return fs.readFileSync(path.join(DIR, f), 'utf8'); } catch {} } return ''; })()).replace(/^\uFEFF/, '').trim();
-const LIVE_PREF = ['gemini-4-live', 'gemini-3.8-live', 'gemini-live-1'];
-let liveModel = '';
-async function findLiveModel(key) {
-  if (cfg.geminiModel) return cfg.geminiModel;
-  if (liveModel) return liveModel;
-  const r = await request(cfg.geminiUrl + '/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': key }, timeout: 15000 });
-  if (r.status !== 200) throw new Error('modelos ' + r.status + ' ' + r.text.slice(0, 300));
-  const names = (JSON.parse(r.text).models || []).filter(m => (m.supportedGenerationMethods || []).includes('bidiGenerateContent')).map(m => String(m.name).replace(/^models\//, ''));
-  liveModel = LIVE_PREF.find(n => names.includes(n)) || names.find(n => /live|native-audio/.test(n) && !/translate|transcribe|duplex/.test(n)) || '';
-  if (!liveModel) throw new Error('no hay modelo de voz: ' + names.join(', '));
-  log('Voz a voz: modelo', liveModel);
-  return liveModel;
-}
-async function liveToken(system) {
-  const key = geminiKey(), model = await findLiveModel(key);
-  const setup = {
-    model: 'models/' + model,
-    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.geminiVoice } } } },
-    systemInstruction: { parts: [{ text: system }] },
-    inputAudioTranscription: {}, outputAudioTranscription: {},
-    // Un alumno hace pausas para pensar: se espera más antes de dar su turno por terminado
-    realtimeInputConfig: { automaticActivityDetection: { endOfSpeechSensitivity: 'END_SENSITIVITY_LOW', silenceDurationMs: 900 } },
-    contextWindowCompression: { slidingWindow: {} }
-  };
-  const at = ms => new Date(Date.now() + ms).toISOString();
-  const r = await request(cfg.geminiUrl + '/v1beta/auth_tokens', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify({ uses: 1, expireTime: at(30 * 60e3), newSessionExpireTime: at(2 * 60e3), bidiGenerateContentSetup: setup }), timeout: 15000 });
-  if (r.status !== 200) { liveModel = ''; throw new Error('permiso ' + r.status + ' ' + r.text.slice(0, 500)); }
-  return { token: JSON.parse(r.text).name, setup };
-}
-
 // ---------- Registro de llamadas (solo en este PC; no hay ninguna ruta que lo devuelva) ----------
 const LOGDIR = path.join(DIR, 'logs');
 const cut = v => typeof v === 'string' ? v.slice(0, 1500) : (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : (typeof v === 'boolean' ? v : undefined));
@@ -290,7 +255,7 @@ const server = http.createServer(async (req, res) => {
     const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
     const url = req.url.split('?')[0];
 
-    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady, live: !!geminiKey() });
+    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady });
 
     if (req.method === 'POST' && url === '/auth/google') {
       if (!cfg.requireLogin) return send(404, { error: { message: 'Inicio de sesión desactivado' } });
@@ -337,20 +302,6 @@ const server = http.createServer(async (req, res) => {
         try { const out = await job; return send(200, { ...out, ms: Date.now() - t0 }); }
         catch (e) { log('Whisper falló:', e.message); probeWhisper(); return send(502, { error: { message: 'No pude entender el audio' } }); }
       } finally { sttQueue--; }
-    }
-    if (req.method === 'POST' && url === '/live-token') {
-      if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
-      if (limited('live:' + ip, 6)) return send(429, { error: { message: 'Vas muy rápido, espera un momento' } });
-      if (!geminiKey()) return send(503, { error: { message: 'Falta la clave de Google en el PC del profesor' } });
-      let system; try { system = JSON.parse(await readBody(req, 20000)).system; } catch {}
-      if (typeof system !== 'string' || !system || system.length > 6000) return send(400, { error: { message: 'Petición no válida' } });
-      const u = bumpUsage(); u.devs = u.devs || {};
-      const hd = String(req.headers['x-dev'] || ''), dkey = /^[a-z0-9]{6,32}$/.test(hd) ? hd : 'x';
-      const dv = u.devs[dkey] || (Object.keys(u.devs).length < 1000 ? (u.devs[dkey] = { n: 0, oc: 0 }) : (u.devs.x = u.devs.x || { n: 0, oc: 0 }));
-      if ((u.live || 0) >= cfg.liveDailyCap || (dv.lv || 0) >= cfg.devLiveCap) return send(429, { error: { message: 'Llegaste al tope de llamadas de prueba de hoy' } });
-      u.live = (u.live || 0) + 1; dv.lv = (dv.lv || 0) + 1; writeJSON('usage.json', u);   // se reserva antes de pedirlo
-      try { return send(200, await liveToken(system)); }
-      catch (e) { log('Voz a voz:', e.message); return send(502, { error: { message: 'Google no aceptó la llamada. Revisa la clave o inténtalo más tarde.' } }); }
     }
     if (req.method === 'POST' && url === '/warm') {   // carga el modelo en la GPU antes de la primera respuesta
       if (limited('warm:' + ip, 6)) return send(429, { error: { message: 'Demasiado rápido' } });
