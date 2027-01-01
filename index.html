@@ -3,159 +3,220 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14213d">
+<meta name="theme-color" content="#f1f8f4">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800;900&display=swap">
 <script src="config.js"></script>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Profesor de idiomas · Llamada</title>
 <style>
-:root{--bg:#14213d;--card:#1f2f57;--ink:#f4f1ea;--mute:#9fb0d6;--acc:#fca311;--ok:#5fd08a;--bad:#ef6a6a}
+:root{--bg:#f1f8f4;--card:#fff;--ink:#16261f;--mute:#42564d;--line:#dbe7e1;--edge:#d3e0da;--green:#0b7a5a;--green2:#0f9d75;--deep:#0a5a43;--coral:#ff6b4a;--acc:#a8431f;--ok:#0b7a5a;--bad:#b3261e;color-scheme:light}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.app{max-width:560px;margin:0 auto;height:100dvh;overflow:hidden;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 12px)}
-header{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
-h1{font-size:1.1rem;margin:0}
-.stats{font-size:.8rem;color:var(--mute)}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 Figtree,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.app{max-width:560px;margin:0 auto;height:100dvh;overflow:hidden;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 10px)}
+header{display:flex;align-items:center;gap:10px;padding:12px 0 8px}
+header>div{flex:1;min-width:0}
+h1{font-size:1.05rem;font-weight:900;margin:0}
+.stats{font-size:.8rem;font-weight:700;color:var(--acc)}
 button{font:inherit;color:inherit;border:0;cursor:pointer}
-.icon{background:var(--card);border-radius:12px;padding:8px 12px}
-.panel{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px}
-label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
-select,textarea,input[type=text],input[type=password]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit}
-.primary{background:var(--acc);color:#14213d;font-weight:700;border-radius:14px;padding:14px 18px;width:100%;margin-top:14px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.orb:focus-visible{outline:3px solid var(--green2);outline-offset:2px}
+button:disabled{cursor:default}
+.icon{flex:0 0 auto;width:46px;height:46px;border-radius:15px;background:var(--card);border:2px solid var(--line);display:grid;place-items:center}
+.key,.chip,.primary,.hang,.list>button,.act .opts button,.act .tok,.pick,.replay button,.node button{box-shadow:0 4px 0 var(--d,var(--edge));transition:transform .1s,box-shadow .1s}
+.chip:active,.primary:active,.list>button:active,.act .opts button:active,.act .tok:active,.pick:active,.replay button:active,.node button:not(:disabled):active{transform:translateY(3px);box-shadow:0 1px 0 var(--d,var(--edge))}
+.panel{background:var(--card);border:2px solid var(--line);border-radius:22px;padding:16px;margin-bottom:14px}
+.panel button{border:2px solid var(--line)}
+label{display:block;font-size:.8rem;font-weight:800;color:var(--mute);margin:0 0 4px}
+select,textarea,input[type=text],input[type=password]{width:100%;min-height:50px;padding:11px 12px;border-radius:15px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600}
+.primary{--d:var(--deep);background:var(--green);color:#fff;font-weight:900;font-size:1.15rem;border-radius:20px;padding:16px 18px;width:100%;display:flex;gap:10px;align-items:center;justify-content:center}
 .hidden{display:none!important}
-.replay{margin-top:8px}.replay button{background:#14213d;border:1px solid #3a4c7d;border-radius:8px;padding:6px 11px;margin:4px 4px 0 0}
+.replay{margin-top:8px;font-size:.85rem;color:var(--mute)}.replay button{background:var(--card);border:2px solid var(--line);border-radius:10px;min-width:40px;padding:6px 10px;margin:4px 6px 2px 0;font-weight:800}
 small{color:var(--mute);display:block;margin-top:8px}
-#setup{flex:1;min-height:0;overflow-y:auto}
+#setup{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin:0 -16px;padding:0 16px;display:flex;flex-direction:column}
+#setup>*{flex:0 0 auto}
+.hero{display:flex;align-items:center;gap:14px;margin:6px 0 14px}
+.hero .mascot{width:92px;height:92px;flex:0 0 auto;animation:bob 2.8s ease-in-out infinite}
+.hero h2{margin:0;font-size:1.8rem;line-height:1.08;font-weight:900;overflow-wrap:anywhere}
+.hero p{margin:6px 0 0;color:var(--mute);font-size:.95rem}
+.field{margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:flex-start}.row>div{flex:1;min-width:0}
+.mascot .body{fill:var(--coral)}
+.mascot .mouth{display:none}
+.mascot .eyes{transform-origin:60px 52px;animation:blink 4.2s infinite}
+#path{margin:2px 0 12px}
+.ptitle{font-weight:900;margin-bottom:10px}
+.node{display:flex;align-items:center;gap:14px;margin:0 0 14px;animation:pop .45s ease-out both}
+.node button{flex:0 0 auto;width:58px;height:52px;border-radius:50%;font-weight:900;font-size:1.2rem;background:var(--line);color:var(--mute);--d:#b9ccc3}
+.node.done button{background:var(--card);color:var(--green);border:3px solid var(--green2);--d:var(--green2)}
+.node.now button{background:var(--green2);color:#fff;--d:var(--deep)}
+.node span{font-weight:600}.node.now span{font-weight:900}
+.more{background:none;color:var(--green);font-weight:800;padding:6px 0;min-height:40px}
+.levels{display:flex;gap:6px;margin:8px 0}.levels i{flex:1;height:10px;border-radius:5px;background:var(--line)}.levels i.on{background:var(--green2)}
+.check{display:flex;gap:10px;align-items:center;font-size:.9rem;font-weight:600;color:var(--ink);margin:2px 0 14px}
+.check input{width:22px;height:22px;flex:0 0 auto;accent-color:var(--green)}
+.sections{display:flex;gap:10px;margin-bottom:12px}.sections .chip{flex:1;display:flex;gap:8px;align-items:center;justify-content:center;min-height:50px}.sections .chip[aria-expanded=true]{border-color:var(--green2)}
+.chip{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:9px 14px;font-size:.95rem;font-weight:800}
+.note-s{font-size:.75rem;color:var(--mute);margin:10px 0}
+#fbBtn{align-self:flex-start;display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.cta{position:sticky;bottom:0;margin-top:auto;padding:10px 0 6px;background:linear-gradient(transparent,var(--bg) 14px);z-index:2}
 #call{flex:1;min-height:0;display:flex;flex-direction:column}
-#log{flex:1;min-height:0;overflow-y:auto;scroll-behavior:smooth;padding:4px 2px;display:flex;flex-direction:column;gap:10px;min-height:120px}
-.msg{padding:10px 13px;border-radius:14px;max-width:88%}
-.msg.t{background:var(--card);align-self:flex-start}
-.msg.u{background:#2c4a85;align-self:flex-end}
-.msg .es{display:block;margin-top:6px;font-size:.85rem;color:var(--acc)}
-.stage{display:flex;flex-direction:column;align-items:center;padding:14px 0 6px}
-.orb{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd27a,var(--acc));display:grid;place-items:center;font-size:2.6rem;transition:transform .2s,box-shadow .2s}
-.orb.listening{box-shadow:0 0 0 14px #5fd08a33,0 0 0 30px #5fd08a1a;background:radial-gradient(circle at 35% 30%,#a8f0c4,var(--ok))}
-.orb.thinking{animation:pulse 1s infinite}
-.orb.speaking{animation:talk .5s infinite alternate}
-@keyframes pulse{50%{transform:scale(.93);opacity:.8}}
-@keyframes talk{to{transform:scale(1.08)}}
-#status{margin:10px 0 2px;color:var(--mute);font-size:.9rem;min-height:1.3em;text-align:center}
-.controls{display:flex;gap:10px;align-items:center}
-.controls .icon{flex:0 0 auto}
-.controls input{flex:1}
-.hang{background:var(--bad);border-radius:14px;padding:12px;width:100%;margin-top:10px;font-weight:700}
-.chips{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
-.chip{background:var(--card);border-radius:999px;padding:8px 14px;font-size:.9rem}
-.chip:active{background:#2c4a85}
-#vocab{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;max-height:74px;overflow-y:auto}
-#vocab span{background:#2c4a85;border-radius:8px;padding:3px 9px;font-size:.82rem}
-.orb{cursor:pointer}
-.act{max-width:100%;width:100%;border:1px solid #fca31155}
-.act .acth{font-size:.8rem;color:var(--acc);margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
-.act .acth button{background:none;color:var(--mute);font-size:.8rem;padding:2px 6px}
-.act .q{font-weight:600;margin-bottom:8px}
-.act .opts{display:grid;gap:8px}
-.act .opts button,.act .tok{background:#2c4a85;border-radius:12px;padding:11px 12px;font-size:1rem;text-align:left}
-.act .opts button.ok,.act .slots.ok{background:#1f6b3d;outline:2px solid var(--ok)}
-.act .opts button.bad{background:#7a2c2c;outline:2px solid var(--bad)}
-.act .slots{min-height:46px;display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-radius:12px;background:#14213d;margin-bottom:8px;border:1px dashed #9fb0d655}
-.act .bank{display:flex;flex-wrap:wrap;gap:6px}
+#bar{height:12px;border-radius:6px;background:var(--line);overflow:hidden;flex:0 0 auto;margin-bottom:6px}
+#bar i{display:block;height:100%;width:100%;background:var(--green2);transform-origin:left;transform:scaleX(0);transition:transform .5s}
+#log{flex:1;min-height:90px;overflow-y:auto;scroll-behavior:smooth;padding:4px 2px 8px;display:flex;flex-direction:column;gap:10px}
+.msg{flex:0 0 auto;padding:12px 15px;border-radius:20px;max-width:90%;font-weight:600;border:2px solid var(--line);animation:pop .3s ease-out both}
+.msg.t{background:var(--card);align-self:flex-start;border-bottom-left-radius:6px}
+.msg.u{background:#d5f0e4;border-color:#bfe5d4;align-self:flex-end;border-bottom-right-radius:6px}
+.msg .es{display:block;margin-top:6px;font-size:.85rem;font-weight:400;color:var(--mute)}
+.stage{display:flex;flex-direction:column;align-items:center;padding:4px 0}
+.orb{width:104px;height:104px;padding:0;background:none;cursor:pointer;border-radius:50%;transition:transform .15s}
+.orb:active{transform:scale(.95)}
+.orb .mascot{width:100%;height:100%;overflow:visible}
+.orb.listening .mascot{animation:lean 1.4s ease-in-out infinite}
+.orb.thinking .eyes{animation:look 1.2s ease-in-out infinite}
+.orb.speaking .mascot{animation:bob .9s ease-in-out infinite}
+.orb.speaking .smile{display:none}
+.orb.speaking .mouth{display:block;transform-origin:60px 77px;animation:talk .22s ease-in-out infinite alternate}
+.status-row{display:flex;gap:10px;align-items:center;justify-content:center;margin:4px 0 2px}
+#status{color:var(--mute);font-weight:800;font-size:.9rem;min-height:1.3em;text-align:center}
+.eq{display:none;gap:3px;align-items:center;height:20px;flex:0 0 auto}.eq i{width:5px;height:20px;border-radius:3px;background:var(--green2);animation:eq .5s ease-in-out infinite alternate}
+.eq i:nth-child(2){animation-delay:.18s}.eq i:nth-child(3){animation-delay:.34s}.eq i:nth-child(4){animation-delay:.09s}
+.orb.listening~.status-row .eq{display:flex}
+.chips{display:flex;gap:8px;margin:6px 0 10px}
+.chips .chip{flex:1;min-width:0;min-height:62px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.75rem;line-height:1.15;text-align:center}
+.controls{display:flex;gap:8px;align-items:center}
+.controls input{flex:1;min-width:0}
+#mute .on{display:block}#mute .off,#mute.muted .on{display:none}#mute.muted .off{display:block;color:var(--bad)}
+.hang{background:none;color:var(--bad);box-shadow:none;width:100%;min-height:46px;margin-top:6px;font-weight:900}
+#vocab{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0;max-height:70px;overflow-y:auto;flex:0 0 auto}
+#vocab span{background:#fff;border:2px solid var(--line);border-radius:10px;padding:2px 9px;font-size:.82rem;font-weight:600;animation:pop .3s ease-out}
+.act{max-width:100%;width:100%;border-color:var(--green2)}
+.act .acth{font-size:.8rem;font-weight:800;color:var(--acc);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.act .acth button{background:none;color:var(--mute);font-size:.8rem;padding:6px}
+.act .q{font-weight:900;margin-bottom:10px}
+.act .opts{display:grid;gap:10px}
+.act .opts button,.act .tok{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:11px 12px;font-size:1rem;font-weight:800;text-align:left}
+.act .opts button.ok,.act .slots.ok{background:#d5f0e4;border-color:var(--green2)}
+.act .opts button.bad{background:#fde1dd;border-color:var(--bad)}
+.act .slots{min-height:52px;display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-radius:14px;background:var(--bg);margin-bottom:10px;border:2px dashed #b9ccc3}
+.act .bank{display:flex;flex-wrap:wrap;gap:8px}
 .act .tok{text-align:center;padding:8px 12px}
 .act .tok.used{opacity:.25;pointer-events:none}
 .act .note{font-size:.85rem;color:var(--mute);margin-top:6px;min-height:1.2em}
-.flag{display:inline-block;width:30px;height:20px;border-radius:4px;overflow:hidden;vertical-align:-4px;margin-right:8px;box-shadow:0 0 0 1px #0004;flex:0 0 auto}
+.flag{display:inline-block;width:30px;height:20px;border-radius:4px;overflow:hidden;vertical-align:-4px;margin-right:8px;box-shadow:0 0 0 1px #0002;flex:0 0 auto}
 .flag svg{display:block;width:100%;height:100%}
-.pick{width:100%;display:flex;align-items:center;justify-content:space-between;padding:11px;border-radius:10px;border:1px solid #3a4c7d;background:#14213d;color:var(--ink);font:inherit;text-align:left}
-.picklist{margin-top:4px;border:1px solid #3a4c7d;border-radius:10px;background:#14213d;overflow:hidden}
-.picklist button{display:flex;align-items:center;width:100%;padding:11px;background:none;color:var(--ink);font:inherit;text-align:left}
-.picklist button:hover,.picklist button.sel{background:#2c4a85}
-.err{color:var(--bad);font-size:.9rem;margin-top:8px}
-.sections{display:flex;gap:8px;margin-top:12px}.sections .chip{flex:1;background:#2c4a85}.sections .chip[aria-expanded=true]{outline:2px solid var(--acc)}
-.list{display:grid;gap:8px;margin-top:10px}
-.list>button,.item{background:#14213d;border:1px solid #3a4c7d;border-radius:12px;padding:10px 12px;text-align:left}
+.pick{width:100%;min-height:50px;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:15px;border:2px solid var(--line);background:var(--card);font-weight:800;text-align:left}
+.picklist{margin-top:8px;border:2px solid var(--line);border-radius:15px;background:var(--card);overflow:hidden;animation:drop .2s ease-out}
+.picklist button{display:flex;align-items:center;width:100%;padding:11px;background:none;font:inherit;font-weight:600;text-align:left}
+.picklist button:hover,.picklist button.sel{background:#d5f0e4}
+.err{color:var(--bad);font-size:.9rem;font-weight:700;margin-bottom:8px}.err:empty{display:none}
+#sitBox,#revBox,#fbBox{margin-bottom:12px;animation:drop .25s ease-out}
+.list{display:grid;gap:12px;margin-top:12px}
+.list>button,.item{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:10px 12px;text-align:left}
 .list b,.item b{display:block}.list span,.item span{font-size:.85rem;color:var(--mute)}
-.item{display:flex;gap:8px;align-items:center}.item div{flex:1;min-width:0;overflow-wrap:anywhere}.item button{background:var(--card);border-radius:10px;padding:8px 10px}
+.item{display:flex;gap:8px;align-items:center}.item div{flex:1;min-width:0;overflow-wrap:anywhere}.item button{background:var(--bg);border-radius:10px;padding:8px 10px}
+#setup:not(.hidden),#call:not(.hidden){animation:enter .35s cubic-bezier(.2,.8,.2,1)}
+@keyframes enter{from{opacity:0;transform:translateY(18px)}}
+@keyframes drop{from{opacity:0;transform:translateY(-8px)}}
+@keyframes pop{from{opacity:0;transform:scale(.85)}}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes lean{50%{transform:rotate(-7deg) scale(1.05)}}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
+@keyframes look{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+@keyframes talk{from{transform:scaleY(.25)}}
+@keyframes eq{from{transform:scaleY(.25)}}
+@media (max-height:700px){.orb{width:76px;height:76px}.chips .chip{min-height:52px}.hero .mascot{width:70px;height:70px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <button class="icon hidden" id="back" aria-label="Volver al inicio">←</button>
-    <div><h1 id="title">🇫🇷 Madame Claire</h1><div class="stats" id="stats"></div></div>
-    <button class="icon" id="gear" aria-label="Ajustes">⚙️</button>
+    <button class="icon hidden" id="back" aria-label="Volver al inicio"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div><h1 id="title">Madame Claire</h1><div class="stats" id="stats"></div></div>
+    <button class="icon" id="gear" aria-label="Ajustes"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
   </header>
 
   <section id="setup">
-    <div class="panel">
+    <div class="hero"><svg class="mascot" aria-hidden="true" viewBox="0 0 120 120"><path class="body" d="M60 8C30 8 8 29 8 56c0 12 4 22 12 30l-6 24 27-11c6 2 12 3 19 3 30 0 52-20 52-46S90 8 60 8z"/><g class="eyes"><circle cx="43" cy="52" r="8" fill="#fff"/><circle cx="77" cy="52" r="8" fill="#fff"/><circle cx="45" cy="54" r="4" fill="#16261f"/><circle cx="79" cy="54" r="4" fill="#16261f"/></g><path class="smile" d="M44 72q16 14 32 0" stroke="#16261f" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse class="mouth" cx="60" cy="77" rx="12" ry="9" fill="#16261f"/></svg><div><h2 id="hello">Salut</h2><p id="helloSub"></p></div></div>
+    <div class="field" id="nameField">
       <label for="uname">Tu nombre</label>
       <input type="text" id="uname" maxlength="30" placeholder="¿Cómo te llamas?" autocomplete="given-name">
-      <label for="lang">Idioma a practicar</label>
-      <select id="lang" class="hidden">
-        <option value="fr">Francés</option>
-        <option value="zh">Chino mandarín</option>
-        <option value="en">Inglés (EE. UU.)</option>
-        <option value="de">Alemán</option>
-        <option value="it">Italiano</option>
-        <option value="pt">Portugués (Brasil)</option>
-        <option value="ja">Japonés</option>
-      </select>
-      <button type="button" class="pick" id="langBtn" aria-haspopup="listbox"></button>
-      <div class="picklist hidden" id="langList" role="listbox"></div>
-      <label for="level">Tu nivel</label>
-      <select id="level">
-        <option value="A0">No sé nada (desde cero)</option>
-        <option value="A1">Sé algunas palabras (A1)</option>
-        <option value="A2">A2 · Básico</option>
-        <option value="B1">B1 · Intermedio</option>
-        <option value="B2">B2 · Intermedio alto</option>
-      </select>
-      <div id="path" style="font-size:.85rem;opacity:.8;margin:8px 0 2px"></div>
-      <label style="display:flex;gap:8px;align-items:center;font-size:.9rem;margin:6px 0"><input type="checkbox" id="actsBox" style="width:auto"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
-      <button class="primary" id="start">📞 Iniciar llamada</button>
-      <div class="err" id="setupErr"></div>
-      <div class="sections">
-        <button type="button" class="chip" id="sitBtn" aria-expanded="false">🎭 Situaciones</button>
-        <button type="button" class="chip" id="revBtn" aria-expanded="false">🔁 Mi repaso</button>
+    </div>
+    <div class="row field">
+      <div>
+        <label for="langBtn">Idioma</label>
+        <select id="lang" class="hidden">
+          <option value="fr">Francés</option>
+          <option value="zh">Chino mandarín</option>
+          <option value="en">Inglés (EE. UU.)</option>
+          <option value="de">Alemán</option>
+          <option value="it">Italiano</option>
+          <option value="pt">Portugués (Brasil)</option>
+          <option value="ja">Japonés</option>
+        </select>
+        <button type="button" class="pick" id="langBtn" aria-haspopup="listbox"></button>
+        <div class="picklist hidden" id="langList" role="listbox"></div>
       </div>
-      <div id="sitBox" class="hidden"></div>
-      <div id="revBox" class="hidden"></div>
-      <div style="font-size:.75rem;opacity:.6;margin-top:6px">Tu voz puede enviarse al PC del profesor para convertirla en texto; el audio no se guarda. El texto de tus llamadas y tus comentarios se guardan con tu nombre solo en ese PC, para mejorar las clases.</div>
-      <button class="chip" id="fbBtn" style="margin-top:10px">💬 Dejar un comentario</button>
-      <div id="fbBox" class="hidden" style="margin-top:8px"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?" style="width:100%"></textarea><button class="primary" id="fbSend" style="margin-top:6px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:6px"></div></div>
-      <div id="loginBox" class="hidden"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
-      <div id="advanced" class="hidden">
+      <div>
+        <label for="level">Tu nivel</label>
+        <select id="level">
+          <option value="A0">Desde cero</option>
+          <option value="A1">Algunas palabras (A1)</option>
+          <option value="A2">A2 · Básico</option>
+          <option value="B1">B1 · Intermedio</option>
+          <option value="B2">B2 · Intermedio alto</option>
+        </select>
+      </div>
+    </div>
+    <div id="path"></div>
+    <label class="check"><input type="checkbox" id="actsBox"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
+    <div class="sections">
+      <button type="button" class="chip" id="sitBtn" aria-expanded="false"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6zM17 9h2a2.5 2.5 0 0 1 0 5h-2M8 2v3M12 2v3"/></svg> Situaciones</button>
+      <button type="button" class="chip" id="revBtn" aria-expanded="false"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/></svg> <span id="revLabel">Mi repaso</span></button>
+    </div>
+    <div id="sitBox" class="hidden"></div>
+    <div id="revBox" class="hidden"></div>
+    <div id="advanced" class="hidden panel">
       <label for="goal">Mi objetivo (opcional)</label>
       <select id="goal"><option value="">Sin objetivo</option><option value="travel">Viajar</option><option value="work">Trabajo</option><option value="study">Estudios</option><option value="fun">Por gusto</option></select>
-      <label for="mode">Tipo de práctica</label>
+      <label for="mode" style="margin-top:10px">Tipo de práctica</label>
       <select id="mode">
         <option value="plan">Lección del día (plan de 30 días)</option>
         <option value="free">Conversación libre</option>
         <option value="role">Situación real (café, hotel, entrevista…)</option>
       </select>
-      </div>
+    </div>
+    <div id="loginBox" class="hidden panel"><small>Para usar el profesor entra una vez con tu cuenta de Google:</small><div id="gbtn" style="margin-top:10px"></div></div>
+    <div class="note-s">Tu voz puede enviarse al PC del profesor para convertirla en texto; el audio no se guarda. El texto de tus llamadas y tus comentarios se guardan con tu nombre solo en ese PC, para mejorar las clases.</div>
+    <button class="chip" id="fbBtn"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg> Dejar un comentario</button>
+    <div id="fbBox" class="hidden"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?"></textarea><button class="primary" id="fbSend" style="margin-top:8px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:8px"></div></div>
+    <div class="cta">
+      <div class="err" id="setupErr" role="alert"></div>
+      <button class="primary" id="start"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg> <span id="startLabel">Llamar</span></button>
     </div>
   </section>
 
   <section id="call" class="hidden">
+    <div id="bar" class="hidden" role="progressbar" aria-label="Avance" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div id="log" aria-live="polite"></div>
     <div id="vocab" class="hidden" aria-label="Palabras nuevas"></div>
     <div class="stage">
-      <div class="orb" id="orb">🎙️</div>
-      <div id="status"></div>
+      <button type="button" class="orb" id="orb" aria-label="Enviar ahora o interrumpir al profesor"><svg class="mascot" aria-hidden="true" viewBox="0 0 120 120"><path class="body" d="M60 8C30 8 8 29 8 56c0 12 4 22 12 30l-6 24 27-11c6 2 12 3 19 3 30 0 52-20 52-46S90 8 60 8z"/><g class="eyes"><circle cx="43" cy="52" r="8" fill="#fff"/><circle cx="77" cy="52" r="8" fill="#fff"/><circle cx="45" cy="54" r="4" fill="#16261f"/><circle cx="79" cy="54" r="4" fill="#16261f"/></g><path class="smile" d="M44 72q16 14 32 0" stroke="#16261f" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse class="mouth" cx="60" cy="77" rx="12" ry="9" fill="#16261f"/></svg></button>
+      <div class="status-row"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div id="status"></div></div>
     </div>
     <div class="chips">
-      <button class="chip" id="cNo">🤔 No entendí</button>
-      <button class="chip" id="cSlow">🐢 Más despacio</button>
-      <button class="chip" id="cRep">🔁 Repite</button>
-      <button class="chip hidden" id="cSkip">⏭ Siguiente</button>
-      <button class="chip" id="cActs"></button>
+      <button class="chip" id="cNo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1.5-2 3M12 18h.01"/></svg>No entendí</button>
+      <button class="chip" id="cSlow"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Despacio</button>
+      <button class="chip" id="cRep"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/></svg>Repite</button>
+      <button class="chip hidden" id="cSkip"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l8 7-8 7zM18 5v14"/></svg>Siguiente</button>
+      <button class="chip" id="cActs"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.500 12.500h3M16 12h.01M18 14h.01"/></svg><span id="actsLabel">Juegos</span></button>
     </div>
     <div class="controls">
-      <button class="icon" id="mute" aria-label="Silenciar micrófono">🎤</button>
-      <input type="text" id="typed" placeholder="O escribe en el idioma…" autocomplete="off">
-      <button class="icon" id="send">➤</button>
+      <button class="icon" id="mute" aria-label="Silenciar micrófono" aria-pressed="false"><span class="on"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></span><span class="off"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/><path d="M3 3l18 18"/></svg></span></button>
+      <input type="text" id="typed" placeholder="O escribe aquí…" aria-label="Escribir en vez de hablar" autocomplete="off">
+      <button class="icon" id="send" aria-label="Enviar"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 16-3-7z"/></svg></button>
     </div>
     <button class="hang" id="hang">Colgar</button>
   </section>
@@ -194,7 +255,7 @@ function renderTitle() { $('title').innerHTML = flagHTML($('lang').value); $('ti
 const LANG_LABEL = { fr: 'Francés', zh: 'Chino mandarín', en: 'Inglés (EE. UU.)', de: 'Alemán', it: 'Italiano', pt: 'Portugués (Brasil)', ja: 'Japonés' };
 function renderLangBtn() {
   const code = $('lang').value, b = $('langBtn'); b.innerHTML = '<span style="display:flex;align-items:center">' + flagHTML(code) + '</span>';
-  b.firstChild.appendChild(document.createTextNode(LANG_LABEL[code])); const caret = document.createElement('span'); caret.textContent = '▾'; caret.style.opacity = '.6'; b.appendChild(caret);
+  b.firstChild.appendChild(document.createTextNode(code === 'zh' ? 'Chino' : code === 'en' ? 'Inglés' : code === 'pt' ? 'Portugués' : LANG_LABEL[code])); const caret = document.createElement('span'); caret.textContent = '▾'; caret.style.opacity = '.6'; b.appendChild(caret);
 }
 function buildLangList() {
   const box = $('langList'); box.textContent = '';
@@ -216,7 +277,7 @@ function progress() { try { return JSON.parse(LS(pkey())) || {}; } catch { retur
 function saveProgress(p) { setLS(pkey(), JSON.stringify(p)); }
 function renderStats() {
   const p = progress();
-  $('stats').textContent = `Día ${p.day || 1} de 30 · ${Math.round((p.minutes || 0))} min practicados · racha ${p.streak || 0} · nivel ${curLevel()}`;
+  $('stats').textContent = `Racha ${p.streak || 0} · ${Math.round((p.minutes || 0))} min · nivel ${curLevel()}`;
 }
 function markSession(minutes) {
   const p = progress();
@@ -237,6 +298,7 @@ function markSession(minutes) {
 // Limpieza de ajustes viejos: claves, motor, modelo y URL ya no existen en la app (todo vive en el PC del profesor)
 try { for (const k of Object.keys(localStorage)) if (/^pf_(key|model|url)_|^pf_provider$/.test(k)) localStorage.removeItem(k); } catch {}
 $('goal').addEventListener('change', () => setLS('goal', $('goal').value));
+$('uname').addEventListener('input', () => renderHello());
 ['lang', 'level', 'mode'].forEach(f => $(f).addEventListener('change', () => { setLS(f, $(f).value); renderPath(); renderStats(); }));
 if (navigator.storage?.persist) navigator.storage.persist();
 
@@ -247,10 +309,11 @@ function loadSettings() {
   $('uname').value = LS('name') || ''; $('goal').value = LS('goal') || '';
   $('level').value = savedLevel($('lang').value);
   $('mode').value = LS('mode') || 'plan';
+  $('nameField').classList.toggle('hidden', !!$('uname').value.trim());   // ya lo sabemos: se cambia en Ajustes
   renderTitle();
 }
 $('lang').onchange = () => { $('level').value = savedLevel($('lang').value); renderTitle(); renderStats(); renderPath(); renderReview(); pickVoice(); };
-$('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
+$('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); const open = !$('advanced').classList.toggle('hidden'); $('nameField').classList.toggle('hidden', !open && !!$('uname').value.trim()); if (open) $('advanced').scrollIntoView({ block: 'center' }); };
 
 // ---------- Prompt de la profesora ----------
 const DAY_TOPICS = ['Saludar y presentarse', 'Países, nacionalidades y profesiones', 'Números, edad y datos personales', 'La familia', 'Pedir en un café o restaurante', 'Comida y gustos', 'Repaso y juego de rol libre', 'La hora y los días', 'Rutina diaria', 'La casa y los lugares', 'Direcciones y transporte', 'Comprar en una tienda', 'Ropa y colores', 'Repaso y juego de rol', 'El clima y las estaciones', 'Hablar del pasado reciente', 'Planes de fin de semana', 'Hotel y viajes', 'Aeropuerto y estación', 'El cuerpo y la salud (ir al médico)', 'Repaso y juego de rol', 'Trabajo y estudios', 'Pasatiempos', 'Dar opiniones y justificarlas', 'Invitar y quedar con alguien', 'Hablar por teléfono', 'Contar una anécdota', 'Resolver un problema (queja, devolución)', 'Mini entrevista de presentación', 'Gran repaso: conversación libre'];
@@ -344,16 +407,43 @@ function replayButtons(el) {
   }
   el.appendChild(box);
 }
+const HELLO = { fr: 'Salut', zh: '你好', en: 'Hi', de: 'Hallo', it: 'Ciao', pt: 'Oi', ja: 'こんにちは' };
+function renderHello() {
+  const name = $('uname').value.trim(), lang = $('lang').value, cur = CURRICULUM[lang], done = a0Done();
+  $('hello').textContent = HELLO[lang] + (name ? ', ' + name : '');
+  const lesson = cur && detState().lv === 0 && done < cur.length;
+  $('helloSub').textContent = lesson ? `${L().teacher} te espera para ${done ? 'tu lección ' + (done + 1) : 'tu primera lección'}.` : `${L().teacher} te espera para conversar.`;
+  $('startLabel').textContent = 'Llamar a ' + L().teacher;
+}
+let wholePath = false;
 function renderPath() {
   const el = $('path'); if (!el) return;
+  renderHello();
   const lang = $('lang').value, d = detState(), cur = CURRICULUM[lang];
+  el.textContent = '';
+  const add = (tag, cls, txt) => { const e = document.createElement(tag); e.className = cls; if (txt) e.textContent = txt; el.appendChild(e); return e; };
   if (cur && d.lv === 0) {
     const done = Math.min(a0Done(), cur.length);
-    el.textContent = `Tu camino desde cero: ${'●'.repeat(done)}${'○'.repeat(cur.length - done)} · lección ${Math.min(done + 1, cur.length)} de ${cur.length}: ${cur[Math.min(done, cur.length - 1)].topic}`;
+    add('div', 'ptitle', `Tu camino desde cero: lección ${Math.min(done + 1, cur.length)} de ${cur.length}`);
+    // Se ven cuatro lecciones alrededor de la actual; el resto se abre a pedido
+    const from = wholePath ? 0 : Math.max(0, Math.min(done - 1, cur.length - 4)), to = wholePath ? cur.length : from + 4;
+    const shift = [44, 92, 60, 12];
+    for (let i = from; i < to; i++) {
+      const state = i < done ? 'done' : i === done ? 'now' : 'lock', node = add('div', 'node ' + state);
+      node.style.marginLeft = shift[i % 4] + 'px'; node.style.animationDelay = (i - from) * 0.06 + 's';
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = state === 'done' ? '✓' : i + 1; b.disabled = state === 'lock';
+      b.setAttribute('aria-label', `${state === 'done' ? 'Repetir' : state === 'now' ? 'Empezar' : 'Todavía no disponible:'} la lección ${i + 1}: ${cur[i].topic}`);
+      b.onclick = () => { if (state === 'done') replayNext = i; startCall(); };
+      const label = document.createElement('span'); label.textContent = cur[i].topic; node.append(b, label);
+    }
+    const more = add('button', 'more', wholePath ? 'Ver menos' : 'Ver todo el camino'); more.type = 'button';
+    more.onclick = () => { wholePath = !wholePath; renderPath(); };
   } else {
-    el.textContent = `Nivel actual: ${LV[d.lv]} ${LV.map((l, i) => i === d.lv ? '●' : '○').join('')}` + (d.from !== LV[d.lv] ? ` · empezaste en ${d.from}` : '') + ' · el profesor lo ajusta mientras hablas';
+    add('div', 'ptitle', `Tu nivel: ${LV[d.lv]}${d.from !== LV[d.lv] ? ` (empezaste en ${d.from})` : ''}`);
+    const bar = add('div', 'levels'); LV.forEach((l, i) => { const seg = document.createElement('i'); if (i <= d.lv) seg.className = 'on'; bar.appendChild(seg); });
+    add('small', '', 'El profesor lo ajusta mientras hablas.');
+    replayButtons(el);
   }
-  replayButtons(el);
 }
 
 let learnedNow = [], callReview = [];
@@ -742,10 +832,14 @@ function voiceFor(code) {
 function pickVoice() { /* las voces se eligen al hablar */ }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 
+// Barra de avance: solo cuando la clase tiene un final conocido (lección o repaso)
+function setBar(f) {
+  $('bar').classList.toggle('hidden', f === null);
+  const v = Math.max(0, Math.min(1, f || 0)); $('bar').firstElementChild.style.transform = `scaleX(${v})`; $('bar').setAttribute('aria-valuenow', String(Math.round(v * 100)));
+}
 function setState(s, text) {
   const o = $('orb');
   o.className = 'orb ' + s;
-  o.textContent = { listening: '👂', thinking: '💭', speaking: '🗣️', idle: '🎙️' }[s] || '🎙️';
   $('status').textContent = text || '';
 }
 function addMsg(cls, text, es) {
@@ -1095,7 +1189,7 @@ function makeBuild() {
   return { kind: 'build', target, tokens, say: target };
 }
 const actsOn = () => LS('acts') !== '0';
-function renderActs() { $('actsBox').checked = actsOn(); $('cActs').textContent = actsOn() ? '🎮 Juegos: sí' : '🎮 Juegos: no'; }
+function renderActs() { $('actsBox').checked = actsOn(); $('actsLabel').textContent = actsOn() ? 'Juegos: sí' : 'Juegos: no'; }
 function setActs(on) { setLS('acts', on ? '1' : '0'); renderActs(); logEv('acts_toggle', { on }); if (!on) { document.querySelectorAll('.act:not(.fin) .acth button').forEach(b => b.click()); } }
 function actDue() {
   return actsOn() && inCall && !lessonActive && !actRunning && callTurns >= 3 && callTurns - lastActTurn >= 4 && Math.random() < 0.75;
@@ -1508,6 +1602,7 @@ async function runLesson(replay = null) {
     else await sayEs(`¡Hola! Soy ${L().teacher}. Hoy es tu lección ${idx + 1}: ${les.topic}. Vamos paso a paso: yo digo una frase, te explico qué significa, y tú la repites. Sin prisa.`);
     alive();
     const weak = [], lg = $('lang').value;
+    setBar(startAt / les.items.length);
     if (idx === 0 && !startAt && saving && A0_INTRO[lg]) { await sayEs(A0_INTRO[lg]); alive(); }
     // Al volver: repasar o seguir, lo decide el alumno
     if (saving && (idx > 0 || startAt > 0)) {
@@ -1523,6 +1618,7 @@ async function runLesson(replay = null) {
     }
     for (let i = startAt; i < les.items.length; i++) {
       const it = les.items[i]; if (await teachItem(it, false) === 'fail') weak.push(it);
+      setBar((i + 1) / (les.items.length + 1));
       learnedNow.push(it.t); if (lessonCmd === 'skip') lessonCmd = null; if (saving) setLS(pk, JSON.stringify({ les: idx, n: i + 1 }));
       if (i % 2 === 1 && i < les.items.length - 1) { alive(); await teachItem(les.items[i - 1], true); }   // vuelve a aparecer un poco después de aprenderla
     }
@@ -1534,7 +1630,7 @@ async function runLesson(replay = null) {
     }
     alive();
     if (saving) { setLS('a0_' + $('lang').value, String(idx + 1)); setLS('a0p_' + $('lang').value, ''); }
-    addMsg('t', `🎉 Lección ${idx + 1} completada`);
+    setBar(1); addMsg('t', `🎉 Lección ${idx + 1} completada`);
     if (saving && idx + 1 >= CURRICULUM[$('lang').value].length) { const d = detState(); d.lv = 1; d.ema = 1; d.n = 0; saveDet(d); renderStats(); addMsg('t', '🎓 ¡Terminaste el camino desde cero! En la próxima llamada conversamos de verdad (nivel A1) y voy ajustando la dificultad según cómo te vaya.'); }
     await sayEs(`¡Lo lograste! Hoy aprendiste ${les.items.length} frases. Ahora las usamos en una mini conversación.`);
   } catch (e) {
@@ -1631,7 +1727,7 @@ function renderSituations() {
 }
 function renderReview() {
   const lang = $('lang').value, all = reviewList(lang), box = $('revBox');
-  $('revBtn').textContent = all.length ? `🔁 Mi repaso (${all.length})` : '🔁 Mi repaso';
+  $('revLabel').textContent = all.length ? `Mi repaso (${all.length})` : 'Mi repaso';
   box.textContent = '';
   if (!all.length) { box.appendChild(el('small', 'Todavía no hay nada que repasar. Las frases de tus lecciones y tus errores de cada clase aparecerán aquí.')); return; }
   const go = el('button', '🔁 Repasar hablando', 'primary'); go.type = 'button'; go.id = 'revGo';
@@ -1666,12 +1762,13 @@ async function runReview() {
   let done = 0, deaf = false;
   try {
     addMsg('t', '🔁 Repaso');
+    setBar(0);
     await sayEs('Vamos a repasar. Yo te digo una frase en español y tú la dices en ' + L().name + '. Si no te sale, te ayudo.');
     for (const x of items) {
       alive();
       const r = await teachItem(I(x.t, x.es, '', [], x.rd || ''), true); alive();
       if (r === 'nomic') { deaf = true; break; }
-      done++;
+      done++; setBar(done / items.length);
     }
     const end = deaf ? 'Ahora no puedo oírte. Puedes escuchar tus frases en Mi repaso.' : `¡Listo! Repasaste ${done} ${done === 1 ? 'frase' : 'frases'}.`;
     addMsg('t', (deaf ? '⚠️ ' : '🎉 ') + end); await sayEs(end);
@@ -1722,7 +1819,7 @@ async function startCall() {
   $('call').classList.remove('hidden');
   inCall = true; muted = false; startedAt = Date.now(); keepAwake();
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
-  $('mute').textContent = '🎤';
+  showMuted(); setBar(null);
   learnedNow = []; noVoiceTold = false;
   callReview = reviewList($('lang').value).filter(x => x.src && x.dif > 0).slice(0, 3);
   if (engine.provider === 'offline') addMsg('t', '📴 El profesor con IA no está disponible. Seguimos con la voz de tu teléfono.');
@@ -1754,7 +1851,7 @@ async function showSummary(minutes, turns) {
     [['✈️ Viajar', 'travel'], ['💼 Trabajo', 'work'], ['📚 Estudios', 'study'], ['🎉 Por gusto', 'fun']].forEach(([t, v]) => { const b = mk('button', t, 'background:var(--card);border-radius:999px;padding:6px 12px;font-size:.9rem'); b.onclick = () => { setLS('goal', v); $('goal').value = v; g.remove(); }; row.appendChild(b); });
     g.appendChild(row); card.appendChild(g);
   }
-  $('setup').insertBefore(card, $('setup').firstChild);
+  $('setup').insertBefore(card, $('setup').firstChild); $('setup').scrollTop = 0;
   const lang = $('lang').value, pairs = allPairs().slice(-3).map(p => `${p.t} = ${p.es}`);
   const render = (j) => {
     body.textContent = ''; body.style.color = 'var(--ink)';
@@ -1820,9 +1917,10 @@ $('actsBox').onchange = () => setActs($('actsBox').checked);
 $('cActs').onclick = () => setActs(!actsOn());
 $('back').onclick = () => { if (inCall) hangUp(); };
 window.addEventListener('popstate', () => { if (suppressPop) { suppressPop = false; return; } if (inCall) hangUp(); });   // el botón atrás de Android vuelve al inicio
+function showMuted() { $('mute').classList.toggle('muted', muted); $('mute').setAttribute('aria-pressed', String(muted)); }
 $('mute').onclick = () => {
   muted = !muted;
-  $('mute').textContent = muted ? '🔇' : '🎤';
+  showMuted();
   if (muted) { clearPending(); try { rec && rec.abort(); } catch {} setState('idle', 'Micrófono en silencio'); }
   else listen();
 };
