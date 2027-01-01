@@ -27,7 +27,7 @@ const cfg = Object.assign({
   opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, devDailyCap: 250, devOpencodeCap: 60, logKeepDays: 90, logMaxMB: 200,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs',
   // Voz natural: Pocket TTS (Kyutai), corre en el procesador (service/instalar-voz-natural.ps1). ttsUrl apunta a uno ya en marcha.
-  ttsDir: path.join(DIR, 'tts'), ttsPort: 8789, ttsUrl: '', ttsLang: 'fr', ttsModel: 'french', ttsVoice: 'estelle', ttsPerIpPerMinute: 90, ttsDailyChars: 400000, devTtsChars: 100000,
+  ttsDir: path.join(DIR, 'tts'), ttsPort: 8789, ttsUrls: {}, ttsModels: { fr: 'french', es: 'spanish' }, ttsVoice: 'estelle', ttsPerIpPerMinute: 90, ttsDailyChars: 400000, devTtsChars: 100000,
   // Whisper: programa y modelo en la carpeta de datos (service/instalar-voz.ps1). whisperUrl apunta a uno ya en marcha.
   whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 4000, devSttCap: 800, sttPerIpPerMinute: 40
 }, readJSON('config.json', {}));
@@ -217,31 +217,36 @@ process.on('exit', stopWhisper);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopWhisper(); process.exit(0); });   // la voz natural se cierra en 'exit'
 
 // ---------- Texto a voz natural (Pocket TTS, en el procesador: no ocupa la tarjeta de video) ----------
-let ttsReady = false, ttsChild = null, ttsActive = 0;
-const ttsBase = cfg.ttsUrl || 'http://127.0.0.1:' + cfg.ttsPort;
-async function startTTS() {
-  if (cfg.ttsUrl) return;
-  try { await request(ttsBase + '/', { timeout: 2000 }); setTimeout(startTTS, 60000).unref(); return; } catch {}
+// Un proceso por idioma, con la misma voz: así la profesora también dice las explicaciones en español
+const ttsVoices = Object.entries(cfg.ttsModels).map(([lang, model], i) => ({ lang, model, port: cfg.ttsPort + i, base: cfg.ttsUrls[lang] || 'http://127.0.0.1:' + (cfg.ttsPort + i), ready: false, child: null }));
+let ttsActive = 0;
+const ttsLangs = () => ttsVoices.filter(v => v.ready).map(v => v.lang);
+async function startTTS(v) {
+  if (cfg.ttsUrls[v.lang]) return;
+  const later = () => setTimeout(() => startTTS(v), 60000).unref();
+  try { await request(v.base + '/', { timeout: 2000 }); return later(); } catch {}
   const exe = [path.join(cfg.ttsDir, 'venv', 'Scripts', 'pocket-tts.exe'), path.join(cfg.ttsDir, 'venv', 'bin', 'pocket-tts')].find(f => fs.existsSync(f));
-  if (!exe) { setTimeout(startTTS, 60000).unref(); return; }   // aún no está instalada
+  if (!exe) return later();   // aún no está instalada
   let done = false;
-  const again = why => { if (done) return; done = true; ttsReady = false; log('La voz natural se cerró (' + why + '); reintento en 60 s'); setTimeout(startTTS, 60000).unref(); };
+  const again = why => { if (done) return; done = true; v.ready = false; log('La voz natural', v.lang, 'se cerró (' + why + '); reintento en 60 s'); later(); };
   let c;
-  try { c = spawn(exe, ['serve', '--host', '127.0.0.1', '--port', String(cfg.ttsPort), '--language', cfg.ttsModel, '--default-voice', cfg.ttsVoice], { windowsHide: true, stdio: 'ignore', cwd: cfg.ttsDir, env: { ...process.env, PYTHONUTF8: '1' } }); }
+  try { c = spawn(exe, ['serve', '--host', '127.0.0.1', '--port', String(v.port), '--language', v.model, '--default-voice', cfg.ttsVoice], { windowsHide: true, stdio: 'ignore', cwd: cfg.ttsDir, env: { ...process.env, PYTHONUTF8: '1' } }); }
   catch (e) { return again(e.message); }
   c.on('error', e => again(e.message)); c.on('exit', code => again('código ' + code));
-  ttsChild = c;
+  v.child = c;
 }
 async function probeTTS() {
-  try { const r = await request(ttsBase + '/', { timeout: 3000 }); const ok = r.status < 500; if (ok !== ttsReady) log(ok ? 'Voz natural lista' : 'Voz natural no disponible'); ttsReady = ok; }
-  catch { if (ttsReady && !ttsActive) { log('La voz natural no responde'); ttsReady = false; } }
+  for (const v of ttsVoices) {
+    try { const r = await request(v.base + '/', { timeout: 3000 }); const ok = r.status < 500; if (ok !== v.ready) log('Voz natural', v.lang, ok ? 'lista' : 'no disponible'); v.ready = ok; }
+    catch { if (v.ready && !ttsActive) { log('La voz natural', v.lang, 'no responde'); v.ready = false; } }
+  }
 }
 // El audio pasa al navegador a medida que se genera
-function synthesize(text, res, headers) {
+function synthesize(base, text, res, headers) {
   return new Promise((resolve, reject) => {
     const b = 'pi' + crypto.randomBytes(12).toString('hex');
     const body = Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="text"\r\n\r\n${text}\r\n--${b}--\r\n`);
-    const u = new URL(ttsBase + '/tts');
+    const u = new URL(base + '/tts');
     const req = (u.protocol === 'https:' ? https : http).request(u, { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=' + b, 'content-length': body.length }, timeout: 20000 }, r => {
       if (r.statusCode !== 200) { r.resume(); return reject(new Error('voz ' + r.statusCode)); }
       res.writeHead(200, { ...headers, 'content-type': 'audio/wav', 'cache-control': 'no-store' });
@@ -252,7 +257,7 @@ function synthesize(text, res, headers) {
     req.end(body);
   });
 }
-const stopTTS = () => { try { if (ttsChild && process.platform === 'win32') require('child_process').execFileSync('taskkill', ['/pid', String(ttsChild.pid), '/T', '/F'], { stdio: 'ignore' }); else ttsChild && ttsChild.kill(); } catch {} };
+const stopTTS = () => { for (const { child } of ttsVoices) try { if (child && process.platform === 'win32') require('child_process').execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); else child && child.kill(); } catch {} };
 process.on('exit', stopTTS);
 
 // ---------- Registro de llamadas (solo en este PC; no hay ninguna ruta que lo devuelva) ----------
@@ -296,7 +301,7 @@ const server = http.createServer(async (req, res) => {
     const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
     const url = req.url.split('?')[0];
 
-    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady, tts: ttsReady ? [cfg.ttsLang] : [] });
+    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady, tts: ttsLangs() });
 
     if (req.method === 'POST' && url === '/auth/google') {
       if (!cfg.requireLogin) return send(404, { error: { message: 'Inicio de sesión desactivado' } });
@@ -346,7 +351,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url === '/tts') {
       if (cfg.requireLogin && !checkSession((req.headers.authorization || '').replace(/^Bearer /, ''))) return send(401, { error: { message: 'Inicia sesión con Google' } });
-      if (!ttsReady || new URL(req.url, 'http://x').searchParams.get('lang') !== cfg.ttsLang) return send(503, { error: { message: 'Voz no disponible' } });
+      const voice = ttsVoices.find(v => v.ready && v.lang === new URL(req.url, 'http://x').searchParams.get('lang'));
+      if (!voice) return send(503, { error: { message: 'Voz no disponible' } });
       if (limited('tts:' + ip, cfg.ttsPerIpPerMinute)) return send(429, { error: { message: 'Vas muy rápido, espera un momento' } });
       if (ttsActive >= 3) return send(429, { error: { message: 'El profesor está ocupado, intenta de nuevo' } });
       let text; try { text = JSON.parse(await readBody(req, 4000)).text; } catch {}
@@ -358,7 +364,7 @@ const server = http.createServer(async (req, res) => {
       if ((u.tts || 0) >= cfg.ttsDailyChars || (dv.tc || 0) >= cfg.devTtsChars) return send(429, { error: { message: 'Llegaste al tope de práctica de hoy. ¡Vuelve mañana!' } });
       u.tts = (u.tts || 0) + text.length; dv.tc = (dv.tc || 0) + text.length; writeJSON('usage.json', u);
       ttsActive++;
-      try { await synthesize(text, res, cors(origin)); }
+      try { await synthesize(voice.base, text, res, cors(origin)); }
       catch (e) { log('Voz natural falló:', e.message); if (!res.headersSent) send(502, { error: { message: 'No pude generar la voz' } }); else res.destroy(); }
       finally { ttsActive--; }
       return;
@@ -393,7 +399,7 @@ server.listen(PORT, '127.0.0.1', () => {
   log(`Servicio listo en http://127.0.0.1:${PORT} · acceso: ${cfg.requireLogin ? 'solo ' + allowedEmail + ' (Google)' : 'abierto a quien tenga la URL'} · datos en ${DIR}`);
   log('Clave pública de firma (va en la app):', JSON.stringify(JSON.parse(fs.readFileSync(path.join(DIR, 'public-key.json'), 'utf8'))));
   startWhisper(); probeWhisper(); setInterval(probeWhisper, 4000).unref();
-  startTTS(); probeTTS(); setInterval(probeTTS, 4000).unref();
+  ttsVoices.forEach(startTTS); probeTTS(); setInterval(probeTTS, 4000).unref();
   if (cfg.tunnel) startTunnel();
 });
 

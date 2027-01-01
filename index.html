@@ -480,6 +480,7 @@ CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunt
 
 SALIDA: responde SIEMPRE solo con JSON válido, sin markdown:
 {"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español, vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"],"nv":número}
+"ex" se escribe SIEMPRE en español (lo único en ${lg.name} son las palabras entre corchetes). "es" es una nota dirigida al alumno, de tú; nunca comentarios sobre la clase ni sobre él en tercera persona.
 PRONUNCIACIÓN: en "ex", TODA palabra o frase en ${lg.name} va entre dobles corchetes, así: [[...]], para que la diga la voz nativa. En "ex" nunca escribas cómo suena algo (ni pinyin, ni romaji, ni «se pronuncia»): eso va solo en "es", que no se lee en voz alta. En "fr" va únicamente ${lg.name}.
 "nv" evalúa SOLO lo último que dijo el alumno (nunca se lo digas): 0 = palabras sueltas o español, 1 = frases muy básicas con errores, 2 = frases simples correctas, 3 = frases enlazadas con pocos errores, 4 = fluido y variado.
 Ejemplo de formato (en francés; tú usas ${lg.name}), alumno A2 que dijo "je veux un café":
@@ -858,7 +859,8 @@ function stopSpeech() { speechGen++; if (canSpeak()) speechSynthesis.cancel(); l
 // ---- Voz natural generada en el PC del profesor. Si falla, habla la voz del teléfono.
 const local = { sources: new Set(), ctrl: null, fails: 0, playing: false, wake: null,
   stop() { try { this.ctrl && this.ctrl.abort(); } catch {} for (const s of this.sources) { try { s.stop(); } catch {} } this.sources.clear(); if (this.wake) this.wake(); } };
-const hasLocalVoice = code => !!(engine && (engine.tts || []).includes(code.slice(0, 2)) && mic.ac && local.fails < 2);
+// El español usa la voz del PC solo si el idioma que se aprende también: así se oye siempre a la misma profesora
+const hasLocalVoice = code => !!(engine && [code, L().tts].every(c => (engine.tts || []).includes(c.slice(0, 2))) && mic.ac && local.fails < 2);
 // Alarga el audio sin cambiar el tono: trozos de 30 ms solapados, buscando dónde encajan mejor
 // Con final=false devuelve solo lo que ya no cambiará al llegar más audio, así se puede reproducir mientras llega
 function stretch(x, speed, rate, final = true) {
@@ -881,7 +883,7 @@ function stretch(x, speed, rate, final = true) {
 // Devuelve false si no llegó a sonar nada (entonces habla el teléfono)
 async function sayLocal(text, code) {
   // El ritmo sigue solo el nivel que la app detecta al conversar
-  const speed = slowMode ? 0.75 : ({ A0: 0.82, A1: 0.86, A2: 0.93 })[curLevel()] || 1, gen = speechGen;
+  const speed = code.startsWith('es') ? 1 : slowMode ? 0.75 : ({ A0: 0.82, A1: 0.86, A2: 0.93 })[curLevel()] || 1, gen = speechGen;
   const ctrl = local.ctrl = new AbortController();
   let timer = setTimeout(() => ctrl.abort(), 8000), next = 0, heard = false;
   const schedule = (data, rate) => {
@@ -1009,7 +1011,11 @@ function mixedParts(text) {
   es(t.slice(at));
   return out.map(([x, f]) => [x.replace(/\s+/g, ' ').trim(), f]).filter(([x]) => /[\p{L}\p{N}]/u.test(x));
 }
+// A veces el modelo escribe la «explicación» en el idioma que se aprende: entonces la dice la voz de ese idioma
+const SPANISH = /[¿¡ñ]|(?<![\p{L}])(el|los|las|una|y|pero|para|por|con|como|cuando|puedes|quiere|muy|esto|así|ahora|significa|decir|repite|del|al|lo|dilo|vamos)(?![\p{L}])/iu;
+const notSpanish = t => { const x = String(t).replace(/\[\[[^\]]*\]\]|«[^»]*»|"[^"]*"/g, ' '); return x.trim().split(/\s+/).length >= 4 && !SPANISH.test(x); };
 async function sayEs(text) {
+  if (notSpanish(text)) return speak(plain(text), L().tts);
   const gen = speechGen;
   for (const [part, foreign] of mixedParts(text)) {
     if (skipSpeech || gen !== speechGen) return;
