@@ -480,9 +480,11 @@ CUANDO NO SE ACUERDA (dice que no se acuerda, que no sabe cómo decirlo, se qued
 
 CUANDO NO ENTIENDE (dice "no entiendo", "¿qué?", "no sé", "otra vez", pregunta en español o responde algo que no tiene sentido): NO repitas lo mismo. 1) Explícalo en español con otras palabras y un ejemplo breve ("ex", "ex_pos":"before"). 2) Di la frase en ${lg.name} más simple y corta. 3) Pregunta algo muy fácil. Si pide una traducción, dásela en "ex".
 
+PREGUNTAS EN SU IDIOMA: es normal que pregunte algo en español o en su lengua materna porque todavía no sabe decirlo en ${lg.name}. Entiende la pregunta y contéstala DE VERDAD, breve, en "ex" ("ex_pos":"before") y en el MISMO idioma en que preguntó, indicando su código en "ex_lang" (es, en, pt…). Enséñale cómo decirlo en ${lg.name} (entre [[ ]]) y en "fr" vuelve a ${lg.name} con algo sencillo para seguir. No le reproches que no hable ${lg.name}.
+
 SALIDA: responde SIEMPRE solo con JSON válido, sin markdown:
-{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español, vacía si no hace falta","ex_pos":"before o after","new":["expresión = significado"],"nv":número}
-"ex" se escribe SIEMPRE en español (lo único en ${lg.name} son las palabras entre corchetes). "es" es una nota dirigida al alumno, de tú; nunca comentarios sobre la clase ni sobre él en tercera persona.
+{"fr":"lo que dices en ${lg.name} (se pronuncia)","es":"nota escrita breve en español (no se pronuncia), puede ser vacía","ex":"explicación hablada en español, vacía si no hace falta","ex_pos":"before o after","ex_lang":"es","new":["expresión = significado"],"nv":número}
+"ex" se escribe en español (lo único en ${lg.name} son las palabras entre corchetes). "es" es una nota dirigida al alumno, de tú; nunca comentarios sobre la clase ni sobre él en tercera persona.
 PRONUNCIACIÓN: en "ex", TODA palabra o frase en ${lg.name} va entre dobles corchetes, así: [[...]], para que la diga la voz nativa. En "ex" nunca escribas cómo suena algo (ni pinyin, ni romaji, ni «se pronuncia»): eso va solo en "es", que no se lee en voz alta. En "fr" va únicamente ${lg.name}.
 "nv" evalúa SOLO lo último que dijo el alumno (nunca se lo digas): 0 = palabras sueltas o español, 1 = frases muy básicas con errores, 2 = frases simples correctas, 3 = frases enlazadas con pocos errores, 4 = fluido y variado.
 Ejemplo de formato (en francés; tú usas ${lg.name}), alumno A2 que dijo "je veux un café":
@@ -648,7 +650,7 @@ function parseReply(raw) {
     try {
       const o = JSON.parse(m[0]);
       const nw = Array.isArray(o.new) ? o.new : (o.new ? [o.new] : []);
-      return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', nw: nw.map(String).filter(Boolean), nv: Number.isFinite(Number(o.nv)) && o.nv !== '' && o.nv != null ? Math.max(0, Math.min(4, Number(o.nv))) : null };
+      return { fr: String(o.fr || ''), es: String(o.es || ''), ex: String(o.ex || ''), exPos: o.ex_pos === 'after' ? 'after' : 'before', exLang: String(o.ex_lang || 'es').slice(0, 2).toLowerCase(), nw: nw.map(String).filter(Boolean), nv: Number.isFinite(Number(o.nv)) && o.nv !== '' && o.nv != null ? Math.max(0, Math.min(4, Number(o.nv))) : null };
     } catch {}
   }
   // JSON roto: se rescatan los campos con expresiones regulares
@@ -771,14 +773,16 @@ class PCRec {
     this.chain = this.chain.then(() => this.send(wav)).catch(() => {}).then(() => { this.inflight--; this.maybeEnd(); });
   }
   async send(wav) {
+    const target = this.lang.slice(0, 2), own = lessonActive ? [] : [...new Set([(navigator.language || 'es').slice(0, 2), 'es'])].filter(c => TTS_OF[c] && c !== target);
     const t0 = Date.now(); let err = '';
     for (let k = 0; k < 2 && !this.dead; k++) {
       const timer = setTimeout(() => this.ctrl.abort(), 20000);
       try {
-        const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/stt?lang=' + this.lang.slice(0, 2), { method: 'POST', signal: this.ctrl.signal, headers: { 'content-type': 'audio/wav', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: wav });
+        const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/stt?lang=' + target + (own.length ? '&alt=' + own.join(',') : ''), { method: 'POST', signal: this.ctrl.signal, headers: { 'content-type': 'audio/wav', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: wav });
         const j = await r.json().catch(() => ({}));
         if (r.ok) {
-          sttFails = 0; if (j.text) { this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
+          sttFails = 0; if (j.text && j.lang && j.lang !== target) spokenLang = j.lang;
+          if (j.text) { this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
           logEv('stt', { ms: Date.now() - t0, pc_ms: j.ms, kb: Math.round(wav.size / 1024), empty: !j.text });
           return;
         }
@@ -823,6 +827,7 @@ function sttBroken() {   // el PC falló dos veces seguidas: seguimos con el rec
   pcSTT = false; closeMic(); logEv('stt_fallback');
 }
 let rec = null, inCall = false, muted = false, busy = false, startedAt = 0;
+let spokenLang = '';   // idioma propio en que habló el alumno, si no fue el que estudia
 let pending = '', sendTimer = null, sendNow = false, slowMode = false;
 
 function voiceFor(code) {
@@ -856,6 +861,7 @@ function addMsg(cls, text, es) {
 }
 let skipSpeech = false, speechGen = 0, liveUtterance = null;
 const canSpeak = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let hungUp = false;   // al colgar, nada pendiente de la llamada puede seguir sonando
 function stopSpeech() { speechGen++; if (canSpeak()) speechSynthesis.cancel(); local.stop(); }
 
 // ---- Voz natural generada en el PC del profesor. Si falla, habla la voz del teléfono.
@@ -970,7 +976,7 @@ async function noVoice() {
   await new Promise(r => setTimeout(r, 1200));
 }
 async function speak(text, code) {
-  if (!canSpeak() || !text || skipSpeech) return;
+  if (!canSpeak() || !text || skipSpeech || hungUp) return;
   code = code || L().tts;
   if (!code.startsWith('es')) {
     text = text.replace(/\[\[|\]\]/g, '').replace(/\([^()]*\)|（[^（）]*）/g, ' ');   // pinyin o romaji entre paréntesis: se lee en pantalla
@@ -1016,12 +1022,14 @@ function mixedParts(text) {
 // A veces el modelo escribe la «explicación» en el idioma que se aprende: entonces la dice la voz de ese idioma
 const SPANISH = /[¿¡ñ]|(?<![\p{L}])(el|los|las|una|y|pero|para|por|con|como|cuando|puedes|quiere|muy|esto|así|ahora|significa|decir|repite|del|al|lo|dilo|vamos)(?![\p{L}])/iu;
 const notSpanish = t => { const x = String(t).replace(/\[\[[^\]]*\]\]|«[^»]*»|"[^"]*"/g, ' '); return x.trim().split(/\s+/).length >= 4 && !SPANISH.test(x); };
-async function sayEs(text) {
-  if (notSpanish(text)) return speak(plain(text), L().tts);
+const TTS_OF = { es: 'es-US', en: 'en-US', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', pt: 'pt-BR', zh: 'zh-CN', ja: 'ja-JP' };
+async function sayEs(text, lang = 'es') {
+  const own = TTS_OF[lang] || 'es-US';
+  if (own === 'es-US' && notSpanish(text)) return speak(plain(text), L().tts);
   const gen = speechGen;
   for (const [part, foreign] of mixedParts(text)) {
     if (skipSpeech || gen !== speechGen) return;
-    await speak(part, foreign ? L().tts : 'es-US');
+    await speak(part, foreign ? L().tts : own);
   }
 }
 
@@ -1204,19 +1212,22 @@ async function handleUser(text, shown, s) {
   if (busy) return;
   if (engine?.provider === 'offline') { addMsg('t', 'Sin el profesor con IA solo puedo hacer lecciones y repaso. Toca Colgar cuando quieras.'); return; }
   busy = true;
-  const keep = s; spec = null; skipSpeech = false; clearPending();
+  const keep = s, cid = callId, spoken = spokenLang; spokenLang = ''; spec = null; skipSpeech = false; clearPending();
   try { rec && rec.abort(); } catch {}
   addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
   const t0 = keep ? keep.t0 : Date.now(), ls = lastSend, lvBefore = curLevel(); lastSend = { by: '', wait: 0, gap: 0 };
   try {
     const artificial = /^\(El alumno acaba/.test(text) || /^(Habla más despacio|¿Puedes repetirlo|No entendí)/.test(text);
-    if (!artificial && !keep) preAssess(text);
-    const nu = !artificial && NOT_UNDERSTOOD.test(text), ex = !keep && nu && await explainLast(text);
+    // Una pregunta en su propio idioma no cuenta para el nivel
+    const native = !artificial && (!!spoken || /¿|(?<![\p{L}])(cómo|qué|significa|quiere decir|por qué)(?![\p{L}])/iu.test(text));
+    if (!artificial && !keep && !native) preAssess(text);
+    const nu = !artificial && NOT_UNDERSTOOD.test(text) && wordCount(text) <= 5, ex = !keep && nu && await explainLast(text);
     if (keep && keep.err) throw keep.err;
     const r = ex || (keep && keep.res) || await askLLM(text);
+    if (cid !== callId || !inCall) return;   // colgó mientras el profesor pensaba
     if (!ex) history.push({ role: 'user', text }, { role: 'assistant', text: r.raw });
-    if (!artificial) observe(text, r, !!ex);
+    if (!artificial && !native) observe(text, r, !!ex);
     callTurns++;
     if (!artificial) { callLog.push({ u: text.slice(0, 300), fr: r.fr.slice(0, 200), ex: (r.ex || '').slice(0, 200) }); if (callLog.length > 24) callLog.shift(); }
     logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
@@ -1228,9 +1239,9 @@ async function handleUser(text, shown, s) {
     renderReview();
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
-    if (r.ex && r.exPos !== 'after') await sayEs(r.ex);
+    if (r.ex && r.exPos !== 'after') await sayEs(r.ex, r.exLang);
     await speak(r.fr);
-    if (r.ex && r.exPos === 'after') await sayEs(r.ex);
+    if (r.ex && r.exPos === 'after') await sayEs(r.ex, r.exLang);
     slowMode = sv;
   } catch (e) {
     logEv('error', { msg: e.message });
@@ -1824,7 +1835,7 @@ function renderReview() {
   for (const it of all.slice(0, 30)) {
     const row = el('div', '', 'item'), txt = el('div');
     txt.append(el('b', it.t), el('span', (it.rd ? it.rd + ' · ' : '') + it.es + (it.dijo ? ` · dijiste «${it.dijo}»` : '')));
-    const play = el('button', '🔊'); play.type = 'button'; play.setAttribute('aria-label', 'Escuchar ' + it.t); play.onclick = () => { unlockAudio(); stopSpeech(); speak(it.t); };
+    const play = el('button', '🔊'); play.type = 'button'; play.setAttribute('aria-label', 'Escuchar ' + it.t); play.onclick = () => { unlockAudio(); stopSpeech(); hungUp = false; speak(it.t); };
     const del = el('button', '✕'); del.type = 'button'; del.setAttribute('aria-label', 'Quitar ' + it.t); del.onclick = () => { const m = memoryOf(lang); delete m[it.t]; setLS('mem_' + lang, JSON.stringify(m)); renderReview(); };
     row.append(txt, play, del); list.appendChild(row);
   }
@@ -1904,7 +1915,7 @@ async function startCall() {
   $('log').innerHTML = '';
   $('setup').classList.add('hidden');
   $('call').classList.remove('hidden');
-  inCall = true; muted = false; startedAt = Date.now(); keepAwake();
+  inCall = true; hungUp = false; spokenLang = ''; muted = false; startedAt = Date.now(); keepAwake();
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
   showMuted(); setBar(null);
   learnedNow = []; noVoiceTold = false;
@@ -1963,7 +1974,7 @@ function hangUp() {
   stopMeter();
   inCall = false; busy = false; lessonActive = false; releaseWake();
   try { rec && rec.abort(); } catch {}
-  stopSpeech(); closeMic();
+  hungUp = true; stopSpeech(); closeMic();
   $('call').classList.add('hidden'); $('back').classList.add('hidden');
   $('setup').classList.remove('hidden');
   if (engine?.provider === 'offline') evq = [];

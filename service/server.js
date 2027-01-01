@@ -190,6 +190,16 @@ const HINTS = { zh: '以下是普通话的句子。' };
 const GHOST = /^\s*[\[(♪*].*[\])♪*]\s*$|sous-titr|amara\.org|subt[ií]tulos|untertitel|sottotitoli|legendas|thank(s| you) for watching|merci d'avoir regardé|字幕|ご視聴|普通话的句子|日本語の会話/i;
 // Con ruido, Whisper a veces repite lo mismo sin parar
 const looped = t => /([\p{L}\p{N}]+)(?:[\s,.!?…-]+\1){6,}/iu.test(t) || /(.{2,30}?)\1{6,}/u.test(t);
+// Si el alumno puede preguntar en su idioma (alt), primero se deja que Whisper detecte cuál es.
+// Solo se acepta otro idioma si está bastante seguro: un alumno con mal acento no debe cambiar de idioma.
+async function transcribeAny(wav, lang, alts) {
+  if (!alts.length) return { ...await transcribe(wav, lang), lang };
+  const auto = await transcribe(wav, 'auto'), p = auto.probs || {};
+  const best = alts.reduce((a, b) => (p[b] || 0) > (p[a] || 0) ? b : a);
+  if (auto.text && (p[best] || 0) >= 0.7 && (p[best] || 0) > (p[lang] || 0)) return { ...auto, lang: best };
+  if (auto.text && (p[lang] || 0) >= 0.7 && !HINTS[lang]) return { ...auto, lang };   // ya está bien transcrito
+  return { ...await transcribe(wav, lang), lang };
+}
 async function transcribe(wav, lang) {
   const b = 'pi' + crypto.randomBytes(12).toString('hex');
   const field = (n, v) => Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`);
@@ -209,7 +219,7 @@ async function transcribe(wav, lang) {
   if (GHOST.test(text) || looped(text) || text === HINTS[lang] || !/[\p{L}\p{N}]/u.test(text)) text = '';
   const probs = good ? good.map(s => s.avg_logprob).filter(Number.isFinite) : [];
   const confidence = text && probs.length ? Math.max(0.01, Math.min(1, Math.exp(probs.reduce((a, x) => a + x, 0) / probs.length))) : 0;
-  return { text, confidence: Math.round(confidence * 100) / 100 };
+  return { text, confidence: Math.round(confidence * 100) / 100, ...(lang === 'auto' ? { probs: j.language_probabilities } : {}) };
 }
 
 const stopWhisper = () => { try { whisperChild && whisperChild.kill(); } catch {} };
@@ -344,8 +354,9 @@ const server = http.createServer(async (req, res) => {
         if (wav.length < 1000 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.toString('latin1', 8, 12) !== 'WAVE') return send(400, { error: { message: 'Audio no válido' } });
         const q = new URL(req.url, 'http://x').searchParams.get('lang') || '', lang = /^[a-z]{2}$/.test(q) ? q : 'fr';
         u.stt = (u.stt || 0) + 1; dv.st = (dv.st || 0) + 1; writeJSON('usage.json', u);
-        const t0 = Date.now(), job = sttChain.then(() => transcribe(wav, lang)); sttChain = job.catch(() => {});   // de una en una: comparte la GPU con el modelo
-        try { const out = await job; return send(200, { ...out, ms: Date.now() - t0 }); }
+        const alts = String(new URL(req.url, 'http://x').searchParams.get('alt') || '').split(',').filter(a => /^[a-z]{2}$/.test(a) && a !== lang).slice(0, 3);
+        const t0 = Date.now(), job = sttChain.then(() => transcribeAny(wav, lang, alts)); sttChain = job.catch(() => {});   // de una en una: comparte la GPU con el modelo
+        try { const { probs, ...out } = await job; return send(200, { ...out, ms: Date.now() - t0 }); }
         catch (e) { log('Whisper falló:', e.message); probeWhisper(); return send(502, { error: { message: 'No pude entender el audio' } }); }
       } finally { sttQueue--; }
     }
