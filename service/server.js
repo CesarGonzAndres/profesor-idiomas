@@ -27,7 +27,7 @@ const cfg = Object.assign({
   opencodeDailyCap: 120, dailyCap: 1500, requireLogin: false, perIpPerMinute: 20, maxConcurrent: 3, sessionDays: 30, tunnel: true, logConversations: true, devDailyCap: 250, devOpencodeCap: 60, logKeepDays: 90, logMaxMB: 200,
   certsUrl: 'https://www.googleapis.com/oauth2/v3/certs',
   // Voz natural: Pocket TTS (Kyutai), corre en el procesador (service/instalar-voz-natural.ps1). ttsUrl apunta a uno ya en marcha.
-  ttsDir: path.join(DIR, 'tts'), ttsPort: 8789, ttsUrl: '', ttsLang: 'fr', ttsModel: 'french_24l', ttsVoice: 'estelle', ttsPerIpPerMinute: 90, ttsDailyChars: 400000, devTtsChars: 100000,
+  ttsDir: path.join(DIR, 'tts'), ttsPort: 8789, ttsUrl: '', ttsLang: 'fr', ttsModel: 'french', ttsVoice: 'estelle', ttsPerIpPerMinute: 90, ttsDailyChars: 400000, devTtsChars: 100000,
   // Whisper: programa y modelo en la carpeta de datos (service/instalar-voz.ps1). whisperUrl apunta a uno ya en marcha.
   whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 4000, devSttCap: 800, sttPerIpPerMinute: 40
 }, readJSON('config.json', {}));

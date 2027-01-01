@@ -12,7 +12,7 @@ if (-not (Test-Path "$dir\venv\Scripts\python.exe")) { & $py -m venv "$dir\venv"
 if ($LASTEXITCODE -ne 0) { throw 'Falló la instalación de Pocket TTS' }
 
 $env:PYTHONUTF8 = '1'
-$p = Start-Process -FilePath "$dir\venv\Scripts\pocket-tts.exe" -ArgumentList 'serve --host 127.0.0.1 --port 8798 --language french_24l --default-voice estelle' -WorkingDirectory $dir -PassThru -WindowStyle Hidden -RedirectStandardError "$dir\prueba.log"
+$p = Start-Process -FilePath "$dir\venv\Scripts\pocket-tts.exe" -ArgumentList 'serve --host 127.0.0.1 --port 8798 --language french --default-voice estelle' -WorkingDirectory $dir -PassThru -WindowStyle Hidden -RedirectStandardError "$dir\prueba.log"
 try {
   Write-Host 'Arrancando (la primera vez descarga el modelo)...'
   $ok = $false
