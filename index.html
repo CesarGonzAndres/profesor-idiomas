@@ -72,6 +72,11 @@ small{color:var(--mute);display:block;margin-top:8px}
 .picklist button{display:flex;align-items:center;width:100%;padding:11px;background:none;color:var(--ink);font:inherit;text-align:left}
 .picklist button:hover,.picklist button.sel{background:#2c4a85}
 .err{color:var(--bad);font-size:.9rem;margin-top:8px}
+.sections{display:flex;gap:8px;margin-top:12px}.sections .chip{flex:1;background:#2c4a85}.sections .chip[aria-expanded=true]{outline:2px solid var(--acc)}
+.list{display:grid;gap:8px;margin-top:10px}
+.list>button,.item{background:#14213d;border:1px solid #3a4c7d;border-radius:12px;padding:10px 12px;text-align:left}
+.list b,.item b{display:block}.list span,.item span{font-size:.85rem;color:var(--mute)}
+.item{display:flex;gap:8px;align-items:center}.item div{flex:1;min-width:0;overflow-wrap:anywhere}.item button{background:var(--card);border-radius:10px;padding:8px 10px}
 </style>
 </head>
 <body>
@@ -110,6 +115,12 @@ small{color:var(--mute);display:block;margin-top:8px}
       <label style="display:flex;gap:8px;align-items:center;font-size:.9rem;margin:6px 0"><input type="checkbox" id="actsBox" style="width:auto"> Juegos táctiles durante la clase (si caminas, déjalo apagado)</label>
       <button class="primary" id="start">📞 Iniciar llamada</button>
       <div class="err" id="setupErr"></div>
+      <div class="sections">
+        <button type="button" class="chip" id="sitBtn" aria-expanded="false">🎭 Situaciones</button>
+        <button type="button" class="chip" id="revBtn" aria-expanded="false">🔁 Mi repaso</button>
+      </div>
+      <div id="sitBox" class="hidden"></div>
+      <div id="revBox" class="hidden"></div>
       <div style="font-size:.75rem;opacity:.6;margin-top:6px">Tu voz puede enviarse al PC del profesor para convertirla en texto; el audio no se guarda. El texto de tus llamadas y tus comentarios se guardan con tu nombre solo en ese PC, para mejorar las clases.</div>
       <button class="chip" id="fbBtn" style="margin-top:10px">💬 Dejar un comentario</button>
       <div id="fbBox" class="hidden" style="margin-top:8px"><textarea id="fbText" maxlength="1000" rows="3" placeholder="¿Qué te gustó, qué falló o qué te gustaría que hiciera el profesor?" style="width:100%"></textarea><button class="primary" id="fbSend" style="margin-top:6px">Enviar comentario</button><div id="fbMsg" style="font-size:.85rem;margin-top:6px"></div></div>
@@ -197,7 +208,9 @@ function buildLangList() {
 $('langBtn').onclick = () => { buildLangList(); $('langList').classList.toggle('hidden'); };
 
 // ---------- Progreso ----------
-function today() { return new Date().toISOString().slice(0, 10); }
+// Fecha del teléfono (no la universal): practicar de noche cuenta para el mismo día
+const dayStr = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+function today() { return dayStr(Date.now()); }
 const pkey = () => $('lang').value === 'fr' ? 'progress' : 'progress_' + $('lang').value;
 function progress() { try { return JSON.parse(LS(pkey())) || {}; } catch { return {}; } }
 function saveProgress(p) { setLS(pkey(), JSON.stringify(p)); }
@@ -208,8 +221,8 @@ function renderStats() {
 function markSession(minutes) {
   const p = progress();
   const t = today();
-  if (p.last !== t) {
-    const y = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  if (!p.last || p.last < t) {   // «<»: una fecha guardada antes en hora universal puede venir un día adelantada
+    const y = dayStr(Date.now() - 864e5);
     p.streak = p.last === y ? (p.streak || 0) + 1 : 1;
     if (p.last) p.day = Math.min(30, (p.day || 1) + 1);
     p.last = t;
@@ -236,7 +249,7 @@ function loadSettings() {
   $('mode').value = LS('mode') || 'plan';
   renderTitle();
 }
-$('lang').onchange = () => { $('level').value = savedLevel($('lang').value); renderTitle(); renderStats(); renderPath(); pickVoice(); };
+$('lang').onchange = () => { $('level').value = savedLevel($('lang').value); renderTitle(); renderStats(); renderPath(); renderReview(); pickVoice(); };
 $('gear').onclick = () => { if (!$('call').classList.contains('hidden')) hangUp(); $('setup').classList.remove('hidden'); $('advanced').classList.toggle('hidden'); };
 
 // ---------- Prompt de la profesora ----------
@@ -343,7 +356,7 @@ function renderPath() {
   replayButtons(el);
 }
 
-let learnedNow = [];
+let learnedNow = [], callReview = [];
 // Lo que ya vio en el camino desde cero (para no preguntarle cosas que no sabe)
 const known = () => (CURRICULUM[$('lang').value] || []).slice(0, a0Done()).flatMap(l => l.items.map(i => i.t)).slice(-30).join(' | ');
 function systemPrompt() {
@@ -355,8 +368,9 @@ function systemPrompt() {
     free: 'Conversación libre: sigue los temas que traiga el alumno; si no sabe de qué hablar, propón uno cercano a su vida. Enseña vocabulario solo cuando surja.',
     role: 'Juega una situación real (café, hotel, aeropuerto, entrevista, tienda, médico…): propón una y haz de personaje con un objetivo claro para el alumno. Sal del personaje solo para ayudar.'
   }[mode];
+  const task = scene ? `SITUACIÓN: juega una escena real: ${scene.role}. El alumno tiene que lograr: ${scene.goal}. Entra ya en tu papel y quédate en él; ayúdalo desde dentro de la escena (si es principiante, frase por frase). Cuando logre el objetivo, felicítalo en español en una frase ("ex") y ofrécele repetir con una pequeña complicación.` : modeText;
   return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante${(LS('name') || '').trim() ? ' que se llama ' + LS('name').trim().replace(/[^\p{L} \-]/gu, '').slice(0, 30) : ''} (nivel ${level}) que quiere practicar su speaking.${goalTxt ? ` Aprende para ${goalTxt}: cuando propongas temas o situaciones, elige las que le sirvan para eso.` : ''} ${lg.extra}
-${modeText}
+${task}
 
 PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
 
@@ -366,7 +380,7 @@ MÉTODO:
 ${levelSpec(level, lg.name)}
 - ${pushHint()}${learnedNow.length ? `\nFrases que el alumno acaba de aprender (en este diálogo SOLO puedes usar estas, y haz preguntas que se contesten con ellas): ${learnedNow.join(' | ')}` : ''}
 ${['A0', 'A1'].includes(level) ? `- Es principiante: dale siempre la respuesta modelo completa para que la repita o la adapte.${known() ? ` Ya aprendió en sus lecciones (apóyate en esto): ${known()}.` : ''}` : '- El alumno debe hablar la mayor parte del tiempo. No respondas por él: haz preguntas abiertas sobre su vida; si se atasca, dale solo el arranque de la frase, no la respuesta entera.'}
-- Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
+${callReview.length && level !== 'A0' ? `- En clases anteriores le costó esto; en algún momento natural haz que vuelva a usarlo, sin anunciarlo como examen: ${callReview.map(x => x.t).join(' | ')}\n` : ''}- Cada turno tiene un objetivo comunicativo real (pedir, contar, resolver), no ejercicios sueltos. Enseña POCO: máximo 3 expresiones nuevas por clase, en frases útiles de la vida real, y haz que reaparezcan al menos 3 veces. Anótalas en "new".
 
 CORRECCIONES: prioriza la fluidez. Corrige como mucho UN error por turno (el más importante o el que se repite). Normalmente con una reformulación natural: repite bien lo que dijo, integrado en tu respuesta, sin parar la charla. Si repite el mismo error o te pide una explicación, explícalo en español en 1-2 frases con un ejemplo (campo "ex") y pídele que lo diga bien. El texto del alumno viene de reconocimiento de voz: ignora puntuación y errores de transcripción evidentes; si la frase parece cortada, invítalo a seguir en vez de contestar.
 
@@ -505,9 +519,12 @@ async function askLLM(userText, signal) {
   if (summarizing) await summarizing;
   // Tope duro por si el resumen falla: la memoria del navegador nunca crece sin límite
   if (history.length > 40) { history = history.slice(-40); while (history.length && history[0].role !== 'user') history.shift(); }
-  const mem = LS(memKey()), parts = [systemPrompt()];
+  const parts = [systemPrompt()];
+  // El servicio rechaza mensajes de más de 8000 caracteres: las notas y el resumen se ajustan al espacio que queda
+  // (se reservan ~600 para las instrucciones de reintento de más abajo y los encabezados)
+  const room = Math.max(0, 7400 - parts[0].length), summary = sessionSummary.slice(0, room), mem = (LS(memKey()) || '').slice(0, Math.max(0, room - summary.length));
   if (mem) parts.push('Notas de sesiones anteriores con este alumno (úsalas para dar continuidad, sin leerlas en voz alta):\n' + mem);
-  if (sessionSummary) parts.push('Resumen de lo ocurrido antes en esta llamada:\n' + sessionSummary);
+  if (summary) parts.push('Resumen de lo ocurrido antes en esta llamada:\n' + summary);
   const sys = parts.join('\n\n');
   const hist = [...history, { role: 'user', text: userText }];
   let raw = await callLLM(sys, hist, 400, true, signal), rep = parseReply(raw);
@@ -1004,6 +1021,7 @@ async function explainLast(text) {
 }
 async function handleUser(text, shown, s) {
   if (busy) return;
+  if (engine?.provider === 'offline') { addMsg('t', 'Sin el profesor con IA solo puedo hacer lecciones y repaso. Toca Colgar cuando quieras.'); return; }
   busy = true;
   const keep = s; spec = null; skipSpeech = false; clearPending();
   try { rec && rec.abort(); } catch {}
@@ -1025,6 +1043,8 @@ async function handleUser(text, shown, s) {
     addMsg('t', plain(r.fr), plain(r.es));
     if (!ex) lastTeacherFr = plain(r.fr);
     addVocab(r.nw.map(plain));
+    for (const w of r.nw) addPair($('lang').value, w, 'clase');
+    renderReview();
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
     if (r.ex && r.exPos !== 'after') await sayEs(r.ex);
@@ -1343,7 +1363,7 @@ function remember(it, res) {
 // Pista que se puede oír: la primera palabra con la voz nativa, o la primera letra dicha en español
 function cueOf(it) {
   const clean = it.t.replace(/[…?？!！。，,]/g, ' ').trim();
-  if (['zh', 'ja'].includes($('lang').value)) return clean.length >= 3 ? { native: clean.slice(0, clean.length >= 5 ? 2 : 1) } : { es: `Empieza sonando como la que está escrita en pantalla.`, show: (it.rd || it.pron).slice(0, 2) };
+  if (['zh', 'ja'].includes($('lang').value)) return clean.length >= 3 ? { native: clean.slice(0, clean.length >= 5 ? 2 : 1) } : { es: `Empieza sonando como la que está escrita en pantalla.`, show: (it.rd || it.pron).slice(0, 2) || clean[0] };
   const words = clean.split(/\s+/);
   return words.length > 1 ? { native: words[0] } : { es: `Empieza con la letra ${clean[0].toUpperCase()}.`, show: clean.slice(0, 2) };
 }
@@ -1368,10 +1388,10 @@ async function recallItem(it) {
     if (cue.native) await sayNativeSlow(cue.native); else await sayEs(cue.es);
   }
   alive(); lessonCmd = null;
-  say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es} · se pronuncia «${it.pron}»`);
+  say(it.t, `${it.rd ? it.rd + ' · ' : ''}${it.es}${it.pron ? ` · se pronuncia «${it.pron}»` : ''}`);
   await sayEs('No pasa nada. Se dice así.'); alive(); await sayNativeSlow(it.t); alive();
   await sayEs('Dila conmigo.'); alive(); await speak(it.t); alive();
-  setState('listening', 'Repite: ' + it.t + '  (' + (it.rd || it.pron) + ')');
+  setState('listening', 'Repite: ' + it.t + (it.rd || it.pron ? '  (' + (it.rd || it.pron) + ')' : ''));
   const again = await listenOnce(8000); alive();
   if (again && again.length) addMsg('u', again[0]);
   await sayEs(again && matches(again, it) ? pick(PRAISE) : 'Bien. La volvemos a ver en un rato.'); alive();
@@ -1466,7 +1486,7 @@ async function teachItem0(it, review) {
     if (heard === null) return 'nomic';
     if (heard.length) addMsg('u', heard[0]);
     // Saltar de nivel solo en la primera lección: al repasar, una frase larga suele ser español («no me acuerdo de…»)
-    if (!review && a0Done() === 0 && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
+    if (!review && engine.provider !== 'offline' && a0Done() === 0 && heard.length && !matches(heard, it) && wordCount(heard[0]) >= 8) { const e = new Error('lesson-adv'); e.text = heard[0]; throw e; }
     if (!heard.length) { await sayEs('No te escuché bien. Inténtalo otra vez, un poco más fuerte.'); alive(); round--; if (++silentTries > 2) return 'fail'; continue; }
     if (matches(heard, it)) { await sayEs(pick(PRAISE)); alive(); return 'ok'; }
   }
@@ -1559,8 +1579,111 @@ async function runLesson(replay = null) {
   if (inCall) { setState('idle', 'Lección terminada. Puedes colgar.'); }
 }
 
+// ---------- Situaciones: la llamada es un juego de rol con un objetivo ----------
+const SITUATIONS = [
+  { id: 'cafe', name: '☕ En un café', role: 'estás en un café; tú atiendes y el alumno es el cliente', goal: 'pedir algo de beber y de comer, y pedir la cuenta' },
+  { id: 'aeropuerto', name: '✈️ En el aeropuerto', role: 'mostrador de facturación de un aeropuerto; tú atiendes y el alumno viaja', goal: 'facturar su maleta y averiguar la puerta de embarque' },
+  { id: 'hotel', name: '🏨 En el hotel', role: 'recepción de un hotel; tú eres recepcionista y el alumno es huésped', goal: 'registrarse y preguntar por el desayuno y el wifi' },
+  { id: 'calle', name: '🗺️ Pedir indicaciones', role: 'una calle de una ciudad; tú eres alguien del barrio y el alumno busca un lugar', goal: 'averiguar cómo llegar a la estación' },
+  { id: 'tienda', name: '🛍️ En una tienda', role: 'una tienda de ropa; tú atiendes y el alumno compra', goal: 'pedir una prenda en su talla, preguntar el precio y pagar' },
+  { id: 'medico', name: '🩺 Con el médico', role: 'una consulta médica; tú atiendes y el alumno es paciente', goal: 'explicar qué le duele y desde cuándo, y entender qué debe hacer' },
+  { id: 'entrevista', name: '💼 Entrevista de trabajo', role: 'una entrevista de trabajo; tú entrevistas y el alumno postula', goal: 'presentarse, contar su experiencia y hacer una pregunta' }
+];
+let sceneNext = null, reviewNext = false, scene = null;
+
+// ---------- Mi repaso: frases y errores que vuelven (se guardan en este teléfono, por idioma) ----------
+const REVIEW_MAX = 200;
+const memoryOf = lang => { try { return JSON.parse(LS('mem_' + lang) || '{}'); } catch { return {}; } };
+const daysSince = d => d ? Math.max(0, Math.round((Date.parse(today()) - Date.parse(d)) / 864e5)) : 14;
+const urgency = x => (x.dif || 0) * 3 + Math.min(14, daysSince(x.visto));
+function addReview(lang, target, es, src, extra = {}) {
+  let t = plain(String(target || '')).trim(), rd = '';
+  const par = /^(.*?[\u3040-\u30ff\u3400-\u9fff].*?)\s*[(（]([^)）]+)[)）]\s*$/.exec(t); if (par) { t = par[1].trim(); rd = par[2].trim(); }   // 你好 (nǐ hǎo)
+  es = plain(String(es || '')).trim();
+  if (!t || !es || t.length > 90 || es.length > 140 || norm(t) === norm(es)) return;
+  const m = memoryOf(lang), key = Object.keys(m).find(k => norm(k) === norm(t)) || t;
+  const x = m[key] || (m[key] = { es, ok: 0, mal: 0, dif: 0, visto: '' });
+  x.es = x.es || es; x.src = x.src || src; if (rd) x.rd = rd;
+  if (src === 'error') { x.src = src; x.dif = Math.min(6, Math.max(x.dif || 0, 3)); x.dijo = extra.dijo || ''; x.visto = ''; }
+  const keys = Object.keys(m);
+  if (keys.length > REVIEW_MAX) keys.filter(k => k !== key).sort((a, b) => urgency(m[a]) - urgency(m[b])).slice(0, keys.length - REVIEW_MAX).forEach(k => delete m[k]);
+  setLS('mem_' + lang, JSON.stringify(m));
+}
+const addPair = (lang, line, src) => { const i = String(line).indexOf('='); if (i > 0) addReview(lang, String(line).slice(0, i), String(line).slice(i + 1), src); };
+const reviewList = lang => Object.entries(memoryOf(lang)).filter(([, x]) => x && x.es).map(([t, x]) => ({ t, ...x })).sort((a, b) => urgency(b) - urgency(a));
+const classes = lang => { try { return JSON.parse(LS('sum_' + lang) || '[]'); } catch { return []; } };
+function saveClass(lang, j) {
+  for (const p of j.repasar || []) addPair(lang, p, 'clase');
+  for (const e of j.errores || []) addReview(lang, e.mejor, e.es, 'error', e);
+  if ((j.errores || []).length || j.bien) setLS('sum_' + lang, JSON.stringify([{ d: today(), bien: j.bien || '', errores: j.errores || [] }, ...classes(lang)].slice(0, 10)));
+}
+const el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (cls) e.className = cls; return e; };
+function renderSituations() {
+  const box = $('sitBox'); box.textContent = '';
+  const list = el('div', '', 'list');
+  for (const s of SITUATIONS) {
+    const b = el('button'); b.type = 'button'; b.dataset.id = s.id;
+    b.append(el('b', s.name), el('span', 'Objetivo: ' + s.goal));
+    b.onclick = () => { sceneNext = s; startCall(); };
+    list.appendChild(b);
+  }
+  box.appendChild(list);
+}
+function renderReview() {
+  const lang = $('lang').value, all = reviewList(lang), box = $('revBox');
+  $('revBtn').textContent = all.length ? `🔁 Mi repaso (${all.length})` : '🔁 Mi repaso';
+  box.textContent = '';
+  if (!all.length) { box.appendChild(el('small', 'Todavía no hay nada que repasar. Las frases de tus lecciones y tus errores de cada clase aparecerán aquí.')); return; }
+  const go = el('button', '🔁 Repasar hablando', 'primary'); go.type = 'button'; go.id = 'revGo';
+  go.onclick = () => { reviewNext = true; startCall(); };
+  box.appendChild(go);
+  const list = el('div', '', 'list');
+  for (const it of all.slice(0, 30)) {
+    const row = el('div', '', 'item'), txt = el('div');
+    txt.append(el('b', it.t), el('span', (it.rd ? it.rd + ' · ' : '') + it.es + (it.dijo ? ` · dijiste «${it.dijo}»` : '')));
+    const play = el('button', '🔊'); play.type = 'button'; play.setAttribute('aria-label', 'Escuchar ' + it.t); play.onclick = () => { unlockAudio(); stopSpeech(); speak(it.t); };
+    const del = el('button', '✕'); del.type = 'button'; del.setAttribute('aria-label', 'Quitar ' + it.t); del.onclick = () => { const m = memoryOf(lang); delete m[it.t]; setLS('mem_' + lang, JSON.stringify(m)); renderReview(); };
+    row.append(txt, play, del); list.appendChild(row);
+  }
+  box.appendChild(list);
+  if (all.length > 30) box.appendChild(el('small', `Y ${all.length - 30} más. El repaso empieza por las que más te cuestan.`));
+  const past = classes(lang).filter(c => c.errores.length);
+  if (past.length) {
+    box.appendChild(el('small', 'Errores de tus últimas clases'));
+    const h = el('div', '', 'list');
+    for (const c of past.slice(0, 5)) { const row = el('div', '', 'item'), txt = el('div'); txt.appendChild(el('b', c.d.split('-').reverse().join('/'))); for (const e of c.errores) txt.appendChild(el('span', `«${e.dijo}» → «${e.mejor}»${e.por_que ? ' · ' + e.por_que : ''} `)); row.appendChild(txt); h.appendChild(row); }
+    box.appendChild(h);
+  }
+}
+function toggleSection(btn, box) {
+  const open = $(box).classList.contains('hidden');
+  for (const [b, x] of [['sitBtn', 'sitBox'], ['revBtn', 'revBox']]) { const on = b === btn && open; $(x).classList.toggle('hidden', !on); $(b).setAttribute('aria-expanded', String(on)); }
+}
+async function runReview() {
+  const items = reviewList($('lang').value).slice(0, 8);
+  lessonActive = true; busy = true; learnedNow = [];
+  $('cSkip').classList.remove('hidden');
+  let done = 0, deaf = false;
+  try {
+    addMsg('t', '🔁 Repaso');
+    await sayEs('Vamos a repasar. Yo te digo una frase en español y tú la dices en ' + L().name + '. Si no te sale, te ayudo.');
+    for (const x of items) {
+      alive();
+      const r = await teachItem(I(x.t, x.es, '', [], x.rd || ''), true); alive();
+      if (r === 'nomic') { deaf = true; break; }
+      done++;
+    }
+    const end = deaf ? 'Ahora no puedo oírte. Puedes escuchar tus frases en Mi repaso.' : `¡Listo! Repasaste ${done} ${done === 1 ? 'frase' : 'frases'}.`;
+    addMsg('t', (deaf ? '⚠️ ' : '🎉 ') + end); await sayEs(end);
+  } catch (e) { if (e.message !== 'lesson-stop') addMsg('t', '⚠️ ' + e.message); }
+  logEv('review', { n: done });
+  lessonActive = false; busy = false; $('cSkip').classList.add('hidden');
+  if (inCall) setState('idle', 'Repaso terminado. Puedes colgar.');
+}
+
 async function startCall() {
   const replay = replayNext; replayNext = null;
+  const picked = sceneNext, reviewing = reviewNext; sceneNext = null; reviewNext = false;
   closeSummary();
   const nm = $('uname').value.trim();
   if (!nm) { $('setupErr').textContent = 'Escribe tu nombre para empezar.'; $('uname').focus(); return; }
@@ -1572,8 +1695,15 @@ async function startCall() {
   $('start').disabled = true; $('setupErr').textContent = 'Conectando…';
   engine = await detectEngine();
   $('start').disabled = false;
-  if (engine.needLogin) { $('setupErr').textContent = ''; const u = engine.url; engine = null; return showLogin(u); }
-  if (engine.sleeping) { engine = null; $('setupErr').textContent = '😴 El profesor está descansando ahora mismo. Inténtalo de nuevo en un rato.'; return; }
+  if (engine.needLogin) { $('setupErr').textContent = ''; const u = engine.url; engine = null; sceneNext = picked; reviewNext = reviewing; return showLogin(u); }
+  if (engine.sleeping) {
+    // Las lecciones y el repaso los dirige el código: funcionan sin el PC, con la voz y el reconocimiento del teléfono
+    if (!picked && SR && (reviewing || replay !== null || lessonAvailable())) engine = { provider: 'offline' };
+    else {
+      engine = null; $('setupErr').textContent = '😴 El profesor está descansando ahora mismo. Inténtalo de nuevo en un rato.' + (!SR ? '' : reviewList($('lang').value).length ? ' Mientras tanto puedes usar Mi repaso.' : '');
+      $('setupErr').scrollIntoView({ block: 'nearest' }); return;
+    }
+  }
   $('setupErr').textContent = '';
   ['lang', 'level', 'mode'].forEach(k => setLS(k, $(k).value)); setLS('level_' + $('lang').value, $('level').value);
   // Pedir permiso de micrófono dentro del gesto del usuario
@@ -1582,8 +1712,9 @@ async function startCall() {
     try { if (pcSTT) await openMic(); else startMeter(await navigator.mediaDevices.getUserMedia({ audio: true })); }
     catch (e) { logEv('mic_error', { msg: e.name, br: browserName() }); flushLog(); $('setupErr').textContent = 'Necesito permiso de micrófono para la llamada. Actívalo en los ajustes del navegador para esta página.'; return; }
   }
+  scene = picked;
   callLog = []; callId = rnd(); callTurns = 0; teacherDoneAt = 0; lastActTurn = 0; lastActKind = ''; lastTeacherFr = ''; actRunning = false;
-  logEv('call_start', { goal: LS('goal') || '', lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: $('mode').value, mobile: MOBILE, br: browserName(), stt: pcSTT ? 'pc' : SR ? 'browser' : 'none' });
+  logEv('call_start', { goal: LS('goal') || '', lang: $('lang').value, lvl_chosen: $('level').value, lvl: curLevel(), mode: reviewing ? 'review' : scene ? 'role' : $('mode').value, scene: scene ? scene.id : '', mobile: MOBILE, br: browserName(), stt: pcSTT ? 'pc' : SR ? 'browser' : 'none' });
   history = []; sessionSummary = ''; vocab = []; addVocab([]); slowMode = false; clearPending();
   pickVoice();
   $('log').innerHTML = '';
@@ -1593,7 +1724,11 @@ async function startCall() {
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
   $('mute').textContent = '🎤';
   learnedNow = []; noVoiceTold = false;
-  if (replay !== null || lessonAvailable()) { await runLesson(replay); return; }
+  callReview = reviewList($('lang').value).filter(x => x.src && x.dif > 0).slice(0, 3);
+  if (engine.provider === 'offline') addMsg('t', '📴 El profesor con IA no está disponible. Seguimos con la voz de tu teléfono.');
+  if (reviewing) { await runReview(); return; }
+  if (!scene && (replay !== null || lessonAvailable())) { await runLesson(replay); return; }
+  if (scene) addMsg('t', `${scene.name}. Tu objetivo: ${scene.goal}.`);
   await handleUser('(El alumno acaba de llamar. Saluda y empieza la sesión.)');
   // El primer mensaje del usuario es artificial: no lo mostramos
   const first = $('log').querySelector('.msg.u'); if (first) first.remove();
@@ -1620,7 +1755,7 @@ async function showSummary(minutes, turns) {
     g.appendChild(row); card.appendChild(g);
   }
   $('setup').insertBefore(card, $('setup').firstChild);
-  const pairs = allPairs().slice(-3).map(p => `${p.t} = ${p.es}`);
+  const lang = $('lang').value, pairs = allPairs().slice(-3).map(p => `${p.t} = ${p.es}`);
   const render = (j) => {
     body.textContent = ''; body.style.color = 'var(--ink)';
     const add = (title, lines) => { if (!lines.length) return; body.appendChild(mk('div', title, 'margin-top:6px;font-weight:600;color:var(--acc)')); lines.forEach(l => body.appendChild(mk('div', l, 'margin-top:2px'))); };
@@ -1631,10 +1766,10 @@ async function showSummary(minutes, turns) {
   };
   try {
     const name = L().name, tr = callLog.map(t => `Alumno: ${t.u}${t.ex ? ' [corrección del profesor: ' + t.ex + ']' : ''}`).join('\n');
-    const raw = await callLLM(`Eres un profesor de ${name} que habla español. Analiza SOLO lo que dijo el alumno en esta clase. Responde solo JSON válido: {"bien":"una frase breve en español sobre lo que hizo bien","errores":[{"dijo":"lo que dijo","mejor":"cómo se dice bien","por_que":"explicación muy breve en español"}],"repasar":["frase en ${name} = significado en español"]}. Máximo 3 errores, los más repetidos o importantes (lista vacía si no hubo errores claros). Exactamente 3 frases en "repasar", útiles y vistas en la clase.`, [{ role: 'user', text: tr }], 600, true);
+    const raw = await callLLM(`Eres un profesor de ${name} que habla español. Analiza SOLO lo que dijo el alumno en esta clase. Responde solo JSON válido: {"bien":"una frase breve en español sobre lo que hizo bien","errores":[{"dijo":"lo que dijo","mejor":"cómo se dice bien","es":"qué significa en español la versión correcta","por_que":"explicación muy breve en español"}],"repasar":["frase en ${name} = significado en español"]}. Máximo 3 errores, los más repetidos o importantes (lista vacía si no hubo errores claros). Exactamente 3 frases en "repasar", útiles y vistas en la clase.`, [{ role: 'user', text: tr.slice(-7500) }], 700, true);
     const m = raw.match(/\{[\s\S]*\}/), j = JSON.parse(m[0]);
-    const clean = { bien: String(j.bien || '').slice(0, 200), errores: (Array.isArray(j.errores) ? j.errores : []).filter(e => e && e.dijo && e.mejor && norm(String(e.dijo)) !== norm(String(e.mejor))).slice(0, 3).map(e => ({ dijo: String(e.dijo).slice(0, 120), mejor: String(e.mejor).slice(0, 120), por_que: String(e.por_que || '').slice(0, 160) })), repasar: (Array.isArray(j.repasar) ? j.repasar : []).map(x => String(x).slice(0, 120)).slice(0, 3) };
-    render(clean); logEv('summary', { errs: JSON.stringify(clean.errores).slice(0, 1200), n: clean.errores.length }); flushLog();
+    const clean = { bien: String(j.bien || '').slice(0, 200), errores: (Array.isArray(j.errores) ? j.errores : []).filter(e => e && e.dijo && e.mejor && norm(String(e.dijo)) !== norm(String(e.mejor))).slice(0, 3).map(e => ({ dijo: String(e.dijo).slice(0, 120), mejor: String(e.mejor).slice(0, 120), es: String(e.es || '').slice(0, 140), por_que: String(e.por_que || '').slice(0, 160) })), repasar: (Array.isArray(j.repasar) ? j.repasar : []).map(x => String(x).slice(0, 120)).slice(0, 3) };
+    render(clean); saveClass(lang, clean); renderReview(); logEv('summary', { errs: JSON.stringify(clean.errores).slice(0, 1200), n: clean.errores.length }); flushLog();
   } catch { render({ repasar: [] }); }
 }
 let suppressPop = false;
@@ -1647,7 +1782,8 @@ function hangUp() {
   stopSpeech(); closeMic();
   $('call').classList.add('hidden'); $('back').classList.add('hidden');
   $('setup').classList.remove('hidden');
-  renderPath(); renderStats();
+  if (engine?.provider === 'offline') evq = [];
+  scene = null; renderPath(); renderStats(); renderReview();
 }
 
 $('orb').onclick = () => {
@@ -1664,6 +1800,8 @@ $('cSlow').onclick = () => { slowMode = true; if (lessonActive) return lessonKey
 $('cRep').onclick = () => lessonActive ? lessonKey('repeat') : quick('¿Puedes repetirlo, por favor?', '🔁 Repite');
 $('cSkip').onclick = () => lessonKey('skip');
 $('start').onclick = startCall;
+$('sitBtn').onclick = () => toggleSection('sitBtn', 'sitBox');
+$('revBtn').onclick = () => { renderReview(); toggleSection('revBtn', 'revBox'); };
 $('hang').onclick = hangUp;
 $('fbBtn').onclick = () => $('fbBox').classList.toggle('hidden');
 $('fbSend').onclick = async () => {
@@ -1700,7 +1838,7 @@ $('send').onclick = sendTyped;
 $('typed').onkeydown = e => { if (e.key === 'Enter') sendTyped(); };
 
 loadSettings();
-renderStats(); renderPath(); renderActs();
+renderStats(); renderPath(); renderActs(); renderSituations(); renderReview();
 // Precalentar el modelo del PC apenas el alumno toca la pantalla (evita ~10 s en la primera respuesta)
 addEventListener('pointerdown', () => { detectEngine().then(e => { if (e && e.provider === 'service') fetch(e.url.replace(/\/v1\/?$/, '') + '/warm', { method: 'POST' }).catch(() => {}); }).catch(() => {}); }, { once: true });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
