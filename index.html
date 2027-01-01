@@ -773,7 +773,7 @@ class PCRec {
     this.chain = this.chain.then(() => this.send(wav)).catch(() => {}).then(() => { this.inflight--; this.maybeEnd(); });
   }
   async send(wav) {
-    const target = this.lang.slice(0, 2), own = lessonActive ? [] : [...new Set([(navigator.language || 'es').slice(0, 2), 'es'])].filter(c => TTS_OF[c] && c !== target);
+    const target = this.lang.slice(0, 2), own = [...new Set([(navigator.language || 'es').slice(0, 2), 'es'])].filter(c => TTS_OF[c] && c !== target);
     const t0 = Date.now(); let err = '';
     for (let k = 0; k < 2 && !this.dead; k++) {
       const timer = setTimeout(() => this.ctrl.abort(), 20000);
@@ -1522,8 +1522,34 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 const PRAISE = ['¡Muy bien!', '¡Perfecto!', '¡Eso es!', '¡Qué bien suena!', '¡Excelente!', '¡Así se dice!'];
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 
+// Dudas en plena lección: si preguntan en su idioma, se contesta en ese idioma y se sigue donde iban
+const DOUBT = /(c[oó]mo se|c[oó]mo (digo|puedo)|qu[eé] (significa|quiere decir|es|diferencia)|por qu[eé]|cu[aá]l es|puedo decir|se puede decir|how (do|can|should)|what (is|does|'s)|why )/i;
+async function answerDoubt(text, lang) {
+  addMsg('u', text);
+  setState('thinking', 'El profesor piensa…');
+  try {
+    const name = L().name, item = currentItem ? ` En este momento practican: «${currentItem.t}» (${currentItem.es}).` : '';
+    const ans = (await callLLM(`Eres un profesor de ${name}. Tu alumno principiante te hace una pregunta en medio de la lección.${item} Contéstala de verdad, en el MISMO idioma en que preguntó, en máximo 2 frases cortas, sin comillas ni formato. Encierra TODO lo que esté en ${name} entre dobles corchetes [[así]] y no escribas cómo se pronuncia. No hagas otra pregunta.`, [{ role: 'user', text }], 220, false)).trim();
+    if (!lessonActive || !inCall || !ans) return;
+    addMsg('t', plain(ans)); logEv('doubt', { u: text, a: plain(ans), lang: $('lang').value });
+    setState('speaking', 'El profesor habla…');
+    await sayEs(ans, lang);
+  } catch (e) { logEv('error', { msg: 'duda: ' + e.message }); }
+}
+async function listenOnce(maxMs = 9000, lang) {
+  for (let asked = 0; ; asked++) {
+    spokenLang = '';
+    const out = await listenRaw(maxMs, lang), own = spokenLang; spokenLang = '';
+    if (asked < 3 && lessonActive && inCall && own && out && out.length && engine?.provider === 'service' && DOUBT.test(out[0])) {
+      await answerDoubt(out[0], own);
+      if (lessonActive && inCall && !lessonCmd) { setState('listening', currentItem ? 'Seguimos: ' + currentItem.t : 'Seguimos'); continue; }
+      return [];
+    }
+    return out;
+  }
+}
 // Escucha una sola respuesta corta. Devuelve la lista de transcripciones posibles ([] si no hablaste, null si no hay micrófono).
-function listenOnce(maxMs = 9000, lang) {
+function listenRaw(maxMs = 9000, lang) {
   return new Promise(res => {
     if (!canHear() || muted) return res(null);
     const r = rec = newRec(); let out = [], done = false;
