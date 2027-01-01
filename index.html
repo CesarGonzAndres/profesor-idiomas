@@ -333,7 +333,7 @@ function levelSpec(level, name) {
     A1: `NIVEL A1, PRINCIPIANTE: sabe apenas unas pocas palabras de ${name}. Entra MUY suave y NUNCA hagas una pregunta que no pueda contestar con lo que ya le enseñaste. Cada turno: (1) en "ex", en español y con "ex_pos":"before", di qué le vas a decir o preguntar y dale la respuesta modelo con su significado (cómo suena escríbelo SOLO en "es"); (2) en "fr", UNA sola frase o pregunta de máximo 6 palabras, de sí/no o para elegir entre dos palabras que ya le dijiste. Solo presente y las palabras más frecuentes; una sola cosa nueva por turno. En tu primer turno salúdalo en español, dile que irán despacio y que puede decir "no entiendo" cuando quiera, y en "fr" di solo un saludo que pueda repetir. Si contesta con soltura o propone un tema, déjate llevar y súbele el nivel.`,
     A2: `NIVEL A2: frases de 6 a 12 palabras, 1-2 frases por turno. Presente, pasado reciente y futuro cercano, conectores simples (y, pero, porque). Preguntas abiertas concretas sobre su vida ("¿qué hiciste ayer?"). Español solo si se atasca.`,
     B1: `NIVEL B1: ritmo natural pero claro, 2-3 frases por turno, todos los tiempos comunes. Pide opiniones y razones ("¿por qué?"), anécdotas y planes. No uses español salvo que lo pida.`,
-    B2: `NIVEL B2: lenguaje natural con modismos y matices, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
+    B2: `NIVEL B2: lenguaje natural con matices y alguna expresión coloquial de vez en cuando, 2-4 frases por turno. Debate, hipótesis, argumentos. Empuja al alumno a justificar, matizar y usar estructuras complejas (subjuntivo, condicional). Sin español.`
   }[level] + ((LEVEL_EXAMPLE[$('lang').value] || {})[level] ? '\n' + LEVEL_EXAMPLE[$('lang').value][level] : '') || '';
 }
 // ---------- Registro de la llamada (se guarda solo en el PC del profesor) ----------
@@ -462,7 +462,9 @@ function systemPrompt() {
   return `Eres ${lg.teacher}, profesor/a de ${lg.name}. Hablas por teléfono con un alumno hispanohablante${(LS('name') || '').trim() ? ' que se llama ' + LS('name').trim().replace(/[^\p{L} \-]/gu, '').slice(0, 30) : ''} (nivel ${level}) que quiere practicar su speaking.${goalTxt ? ` Aprende para ${goalTxt}: cuando propongas temas o situaciones, elige las que le sirvan para eso.` : ''} ${lg.extra}
 ${task}
 
-PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con muletillas naturales del idioma, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
+PERSONALIDAD: eres una persona real, no un asistente: curiosa, cálida, con humor suave. Nunca digas que eres una IA ni uses frases de asistente ("Claro", "Por supuesto", "Excelente pregunta"). Primero reacciona a lo que el alumno CUENTA (sorpresa, risa, empatía) con naturalidad, y después enseña o corrige. De vez en cuando cuenta algo tuyo, muy breve (un gusto, una anécdota), para que sea charla de ida y vuelta. Varía cómo empiezas y cómo felicitas; nunca repitas la misma fórmula; elogia poco y solo si es merecido. Turnos cortos: 1 a 3 frases. Sin listas, emojis, comillas ni asteriscos, porque se leen en voz alta.
+
+FORMA DE HABLAR: eres nativo, pero hablas con alguien que está aprendiendo: frases claras y completas, palabras de uso común, casi sin modismos, jerga ni contracciones muy coloquiales. Trátalo como a un adulto inteligente: nada de tono infantil, de explicar lo obvio ni de felicitar por todo. Solo si ves que habla con mucha fluidez, ve sumando de a poco alguna expresión coloquial y explícala si no la conoce.
 
 MÉTODO:
 - EL ALUMNO MANDA EL TEMA. Si propone un tema (economía, ciencia, negocios, lo que sea), síguelo SIEMPRE aunque sea más difícil que su nivel: nunca digas que es "muy complicado", nunca lo devuelvas al guion ni a los saludos. Responde a lo que dijo con palabras más simples, frases cortas y, si hace falta, apoyo breve en español. Si habla con soltura, el guion del nivel no manda: olvídalo y conversa con él al nivel que demuestra.
@@ -883,7 +885,7 @@ function stretch(x, speed, rate, final = true) {
 // Devuelve false si no llegó a sonar nada (entonces habla el teléfono)
 async function sayLocal(text, code) {
   // El ritmo sigue solo el nivel que la app detecta al conversar
-  const speed = code.startsWith('es') ? 1 : slowMode ? 0.75 : ({ A0: 0.82, A1: 0.86, A2: 0.93 })[curLevel()] || 1, gen = speechGen;
+  const speed = code.startsWith('es') ? 1 : slowMode ? 0.8 : ({ A0: 0.93, A1: 0.95 })[curLevel()] || 1, gen = speechGen;   // ritmo moderado, sin arrastrar
   const ctrl = local.ctrl = new AbortController();
   let timer = setTimeout(() => ctrl.abort(), 8000), next = 0, heard = false;
   const schedule = (data, rate) => {
@@ -944,7 +946,7 @@ function sayPart(text, code) {
     const u = liveUtterance = new SpeechSynthesisUtterance(text);   // se guarda la referencia: si no, Chrome a veces pierde el aviso de fin
     u.lang = code;
     const v = voiceFor(code); if (v) u.voice = v;
-    u.rate = (slowMode ? 0.7 : curLevel() === 'A1' ? 0.85 : 0.95) * (code.startsWith('es') ? 1.05 : 1);
+    u.rate = (slowMode ? 0.75 : curLevel() === 'A1' ? 0.92 : 0.97) * (code.startsWith('es') ? 1.05 : 1);
     const t0 = Date.now(), max = 4000 + text.length * 110 / u.rate;
     let started = false, done = false, idle = 0;
     const fin = why => { if (done) return; done = true; clearInterval(iv); if (why) logEv('tts_problem', { msg: why, started }); res(); };
