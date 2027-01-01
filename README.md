@@ -33,3 +33,7 @@ El proxy escucha solo en 127.0.0.1, rechaza cualquier petición cuyo origen no s
 Secretos fuera del repositorio, en `%APPDATA%\profesor-idiomas`: `opencode.key` (solo la clave de OpenCode), `signing.json`, `secret.key`, `config.json`.
 Límites: 20 mensajes/min por IP, 3 en paralelo, 1500 mensajes/día y 60 de OpenCode/día, cuerpo ≤ 100 KB, `max_tokens` ≤ 500, modelo fijado por el servicio.
 Instalación (arranca solo con Windows): `powershell -ExecutionPolicy Bypass -File service\instalar.ps1`. Tras el primer arranque, `public-key.json` contiene la clave pública que va en `config.js` (`announceKey`).
+
+## Voz natural (francés)
+
+El PC del profesor genera la voz con [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) (Kyutai), en el procesador. Se instala con `service\instalar-voz-natural.ps1`; el servicio la arranca solo. La velocidad sigue el nivel detectado. Si no está disponible, habla la voz del teléfono.

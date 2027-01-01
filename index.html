@@ -496,9 +496,9 @@ let sessionSummary = '', summarizing = null;
 let engine = null;
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-let svcSTT = false;
+let svcSTT = false, svcTTS = [];   // idiomas con voz natural en el PC del profesor
 async function healthy(url) {
-  try { const r = await withTimeout(fetch(url + '/health'), 5000); if (!r.ok) return false; const j = await withTimeout(r.json(), 3000).catch(() => ({})); svcSTT = !!j.stt; return true; }
+  try { const r = await withTimeout(fetch(url + '/health'), 5000); if (!r.ok) return false; const j = await withTimeout(r.json(), 3000).catch(() => ({})); svcSTT = !!j.stt; svcTTS = Array.isArray(j.tts) ? j.tts : []; return true; }
   catch { return false; }
 }
 // Busca el servicio: primero en este equipo, luego la última dirección conocida, y al final la anunciada (firmada) por el PC
@@ -555,7 +555,7 @@ async function detectEngine() {
   const svc = await findService();
   if (svc) {
     const session = LS('session');
-    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1', stt: svcSTT };
+    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1', stt: svcSTT, tts: svcTTS };
     return { needLogin: true, url: svc };
   }
   return { sleeping: true };
@@ -853,7 +853,84 @@ function addMsg(cls, text, es) {
 }
 let skipSpeech = false, speechGen = 0, liveUtterance = null;
 const canSpeak = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-function stopSpeech() { speechGen++; if (canSpeak()) speechSynthesis.cancel(); }
+function stopSpeech() { speechGen++; if (canSpeak()) speechSynthesis.cancel(); local.stop(); }
+
+// ---- Voz natural generada en el PC del profesor. Si falla, habla la voz del teléfono.
+const local = { sources: new Set(), ctrl: null, fails: 0, playing: false, wake: null,
+  stop() { try { this.ctrl && this.ctrl.abort(); } catch {} for (const s of this.sources) { try { s.stop(); } catch {} } this.sources.clear(); if (this.wake) this.wake(); } };
+const hasLocalVoice = code => !!(engine && (engine.tts || []).includes(code.slice(0, 2)) && mic.ac && local.fails < 2);
+// Alarga el audio sin cambiar el tono: trozos de 30 ms solapados, buscando dónde encajan mejor
+// Con final=false devuelve solo lo que ya no cambiará al llegar más audio, así se puede reproducir mientras llega
+function stretch(x, speed, rate, final = true) {
+  const win = Math.round(rate * 0.03) & ~1, hop = win >> 1, seek = Math.round(rate * 0.008);
+  const out = new Float32Array(Math.ceil(x.length / speed) + win);
+  let prev = 0, o = 0;
+  for (; o + win < out.length; o += hop) {
+    const ideal = Math.round(o * speed);
+    if (ideal + win + seek >= x.length) break;
+    let best = ideal, score = -Infinity;
+    if (o) for (let c = Math.max(0, ideal - seek); c <= ideal + seek; c += 2) {
+      let s = 0; for (let i = 0; i < hop; i += 4) s += x[c + i] * x[prev + hop + i];
+      if (s > score) { score = s; best = c; }
+    }
+    for (let i = 0; i < win; i++) out[o + i] += x[best + i] * (o === 0 && i < hop ? 1 : 0.5 - 0.5 * Math.cos(2 * Math.PI * i / win));
+    prev = best;
+  }
+  return out.subarray(0, final ? o + hop : o);
+}
+// Devuelve false si no llegó a sonar nada (entonces habla el teléfono)
+async function sayLocal(text, code) {
+  // El ritmo sigue solo el nivel que la app detecta al conversar
+  const speed = slowMode ? 0.75 : ({ A0: 0.82, A1: 0.86, A2: 0.93 })[curLevel()] || 1, gen = speechGen;
+  const ctrl = local.ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(), 8000), next = 0, heard = false;
+  const schedule = (data, rate) => {
+    if (gen !== speechGen || !data.length) return;
+    const buf = mic.ac.createBuffer(1, data.length, rate); buf.getChannelData(0).set(data);
+    const src = mic.ac.createBufferSource(); src.buffer = buf; src.connect(mic.ac.destination);
+    next = Math.max(next, mic.ac.currentTime + (heard ? 0.02 : 0.15)); src.start(next); next += buf.duration; heard = true;
+    local.sources.add(src); src.onended = () => { local.sources.delete(src); if (local.wake) local.wake(); };
+  };
+  local.playing = true;
+  try {
+    await mic.ac.resume();
+    if (mic.ac.state !== 'running') throw new Error('audio dormido');
+    const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/tts?lang=' + code.slice(0, 2), { method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error('voz ' + r.status);
+    const reader = r.body.getReader();
+    let audio = new Float32Array(0), sent = 0;
+    const play = (final, rate) => { const y = speed === 1 ? audio : stretch(audio, speed, rate, final); if (final || y.length - sent >= rate / 4) { schedule(y.subarray(sent), rate); sent = y.length; } };
+    let head = new Uint8Array(0), rest = new Uint8Array(0), rate = 0;
+    const join = (a, b) => { const j = new Uint8Array(a.length + b.length); j.set(a); j.set(b, a.length); return j; };
+    for (;;) {
+      const { done, value } = await reader.read();
+      clearTimeout(timer); if (!done) timer = setTimeout(() => ctrl.abort(), 8000);
+      if (done) break;
+      let bytes = value;
+      if (!rate) {   // cabecera WAV de 44 bytes
+        head = join(head, bytes); if (head.length < 44) continue;
+        rate = new DataView(head.buffer).getUint32(24, true); bytes = head.subarray(44);
+      }
+      bytes = join(rest, bytes);
+      const n = bytes.length >> 1; rest = bytes.slice(n * 2);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, n * 2), data = new Float32Array(n);
+      for (let i = 0; i < n; i++) data[i] = view.getInt16(i * 2, true) / 32768;
+      const grown = new Float32Array(audio.length + n); grown.set(audio); grown.set(data, audio.length); audio = grown;
+      play(false, rate);   // suena mientras llega, en bloques de al menos 0,25 s
+    }
+    if (rate) play(true, rate);
+    if (!heard && gen === speechGen) throw new Error('sin audio');
+    // Espera a que termine de sonar; si el aviso de fin no llega, no nos quedamos pegados
+    const limit = Date.now() + Math.max(0, next - mic.ac.currentTime) * 1000 + 1500;
+    while (local.sources.size && gen === speechGen && Date.now() < limit) await new Promise(res => { local.wake = res; setTimeout(res, 300); });
+    local.fails = 0;
+    return true;
+  } catch (e) {
+    if (gen !== speechGen) return true;   // lo cortaron a propósito
+    local.fails++; logEv('tts_problem', { msg: 'pc: ' + e.message, started: heard });
+    return heard;
+  } finally { clearTimeout(timer); local.playing = false; local.wake = null; }
+}
 // Trozos de una o dos oraciones: Chrome corta las locuciones largas
 function speechParts(t) {
   const out = [];
@@ -894,13 +971,15 @@ async function speak(text, code) {
   if (!code.startsWith('es')) {
     text = text.replace(/\[\[|\]\]/g, '').replace(/\([^()]*\)|（[^（）]*）/g, ' ');   // pinyin o romaji entre paréntesis: se lee en pantalla
     // Si el dispositivo no tiene voz para este idioma, mejor silencio que una pronunciación equivocada
-    if (speechSynthesis.getVoices().length && !voiceFor(code)) return noVoice();
+    if (!hasLocalVoice(code) && speechSynthesis.getVoices().length && !voiceFor(code)) return noVoice();
   }
   if (mic.consumer) mic.consumer.abort();   // nunca escuchar mientras habla el profesor
   if (pcSTT && IOS) closeMic();
   speechSynthesis.cancel(); speechSynthesis.resume();
   const gen = speechGen;
   for (const part of speechParts(text.replace(/[*_#`]/g, '').trim())) {
+    if (skipSpeech || gen !== speechGen) break;
+    if (hasLocalVoice(code) && await sayLocal(part, code)) continue;
     if (skipSpeech || gen !== speechGen) break;
     await sayPart(part, code);
   }
@@ -1885,7 +1964,7 @@ function hangUp() {
 
 $('orb').onclick = () => {
   if (inCall) unlockAudio();
-  if (inCall && busy && !lessonActive && 'speechSynthesis' in window && speechSynthesis.speaking) { skipSpeech = true; logEv('interrupt'); stopSpeech(); return; }   // cortar al profesor
+  if (inCall && busy && !lessonActive && (local.playing || ('speechSynthesis' in window && speechSynthesis.speaking))) { skipSpeech = true; logEv('interrupt'); stopSpeech(); return; }   // cortar al profesor
   if (!inCall || busy || muted) return;
   sentBy = 'orb'; logEv('orb');
   if (rec) { sendNow = true; try { rec.stop(); } catch { flushPending(); } } else flushPending();
