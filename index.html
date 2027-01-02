@@ -373,19 +373,22 @@ function pushHint() {
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/g;
 const wordCount = t => t.replace(CJK, ' ').replace(/[^\p{L}\p{N}' ]/gu, ' ').trim().split(/\s+/).filter(Boolean).length + Math.ceil((t.match(CJK) || []).length / 1.7);
 const wordsEst = w => w <= 2 ? 0.5 : w <= 5 ? 1.5 : w <= 9 ? 2.5 : w <= 16 ? 3.5 : 4;
-const setLevel = (d, i, msg, why = '') => { logEv('level', { from: LV[d.lv], to: LV[i], why }); d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
+const setLevel = (d, i, msg, why = '') => { logEv('level', { from: LV[d.lv], to: LV[i], why }); d.lv = i; d.n = 0; d.ema = i; d.down = 0; d.up = 0; d.hold = 4; saveDet(d); renderStats(); if (msg) addMsg('t', msg); };
 // Antes de contestar: si lo que dice es claramente de más nivel, el profesor ya responde al nivel nuevo
 function preAssess(text) {
   const d = detState(), w = wordCount(text);
+  if (d.hold > 0) return;
   if (w >= 14 && d.lv <= 2) setLevel(d, 3, `📈 Se nota que sabes bastante: hablemos a nivel ${LV[3]}.`, `frase larga (${w} palabras)`);
   else if (w >= 9 && d.lv <= 1) setLevel(d, 2, `📈 Vas más suelto de lo que pensaba: subimos a ${LV[2]}.`, `frase de ${w} palabras`);
 }
 function observe(text, r, notUnderstood) {
   const d = detState(), w = wordCount(text);
   if (w < 2 && !notUnderstood) return;
+  if (!notUnderstood && lastConf < 0.6) return;   // se oyó mal: no dice nada de su nivel
   let sc = notUnderstood ? Math.max(0, d.lv - 1) : (r.nv == null ? wordsEst(w) : 0.35 * wordsEst(w) + 0.65 * r.nv);
-  if (!notUnderstood) { if (r.ex) sc -= 0.3; if (lastConf < 0.6) sc -= 0.3; }
+  if (!notUnderstood && r.ex) sc -= 0.3;
   sc = Math.max(0, Math.min(4, sc));
+  if (d.hold > 0 && !notUnderstood) { d.hold--; d.ema = d.n ? d.ema * 0.7 + sc * 0.3 : sc * 0.5 + d.lv * 0.5; d.n++; return saveDet(d); }
   // Evidencia clara hacia arriba: se salta de una vez, aunque sean varios niveles
   d.up = sc >= d.lv + 1 ? (d.up || 0) + 1 : 0;
   if (!notUnderstood && (sc >= d.lv + 1.5 || d.up >= 2) && d.lv < 4) return setLevel(d, Math.min(4, Math.round(sc - 0.2)), `📈 ¡Vas más suelto! Subimos el nivel a ${LV[Math.min(4, Math.round(sc - 0.2))]}.`, `evidencia clara (puntaje ${sc.toFixed(1)})`);
@@ -733,7 +736,10 @@ function wavBlob(chunks, rate) {   // WAV mono 16 kHz 16 bits
   }
   return new Blob([v.buffer], { type: 'audio/wav' });
 }
-const END_MS = 700, MAX_MS = 25000;
+const END_MS = 900, MAX_MS = 25000;
+// Audio de todo tu turno: si sigues hablando tras una pausa, se transcribe junto (con contexto se entiende mucho mejor)
+let turnAudio = [], turnMs = 0;
+const dropTurn = () => { turnAudio = []; turnMs = 0; };
 // Se usa igual que el SpeechRecognition del navegador (start, stop, abort, onstart, onresult, onerror, onend)
 class PCRec {
   constructor() { this.pc = true; this.lang = 'fr-FR'; this.parts = []; this.confs = []; this.inflight = 0; this.chain = Promise.resolve(); this.buf = null; this.run = 0; this.dead = false; this.ctrl = new AbortController(); }
@@ -769,10 +775,14 @@ class PCRec {
     if (this.voiced < 250) return;   // un golpe o un ruido, no una frase
     voiceEndAt = Date.now() - this.quiet;
     this.inflight++; this.onprocessing && this.onprocessing();
-    const wav = wavBlob(chunks, this.rate);
-    this.chain = this.chain.then(() => this.send(wav)).catch(() => {}).then(() => { this.inflight--; this.maybeEnd(); });
+    const ms = chunks.reduce((a, c) => a + c.length, 0) * 1000 / this.rate;
+    if (turnMs + ms > MAX_MS) dropTurn();   // turno larguísimo: lo anterior ya está escrito
+    const joined = turnAudio.length > 0;
+    turnAudio = turnAudio.concat(chunks); turnMs += ms;
+    const wav = wavBlob(turnAudio, this.rate);
+    this.chain = this.chain.then(() => this.send(wav, joined)).catch(() => {}).then(() => { this.inflight--; this.maybeEnd(); });
   }
-  async send(wav) {
+  async send(wav, joined) {
     const target = this.lang.slice(0, 2), own = [...new Set([(navigator.language || 'es').slice(0, 2), 'es'])].filter(c => TTS_OF[c] && c !== target);
     const t0 = Date.now(); let err = '';
     for (let k = 0; k < 2 && !this.dead; k++) {
@@ -782,7 +792,7 @@ class PCRec {
         const j = await r.json().catch(() => ({}));
         if (r.ok) {
           sttFails = 0; if (j.text && j.lang && j.lang !== target) spokenLang = j.lang;
-          if (j.text) { this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
+          if (j.text) { if (joined) { this.whole = true; this.parts = []; this.confs = []; } this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
           logEv('stt', { ms: Date.now() - t0, pc_ms: j.ms, kb: Math.round(wav.size / 1024), empty: !j.text });
           return;
         }
@@ -1062,15 +1072,15 @@ function endingKind(t) {
   if (DANG.has(last) || /[的和但]$/.test(y)) return 'dang';
   return y.split(' ').length >= 4 ? 'done' : 'short';
 }
-// Espera DESPUÉS de que el reconocimiento entrega el texto (que ya esperó su propio silencio): corta si la frase suena completa
+// Silencio total antes de contestar. Quien aprende se detiene a pensar: es mejor esperar de más que interrumpir (tocar el círculo envía ya)
 const LEVEL_ADJ = () => ({ A0: 500, A1: 300, A2: 200, B1: 100, B2: 0 }[curLevel()] || 200);
 function silenceMs(text = '') {
   const k = endingKind(text), a = LEVEL_ADJ();
-  if (k === 'fill') return 4200 + a;
-  if (k === 'dang') return 2600 + a;
-  if (k === 'sure') return 700 + a / 2;
-  if (k === 'done') return 1000 + a;
-  return 1600 + a;   // 1-3 palabras: "oui", "bonjour"…, pero podría seguir
+  if (k === 'fill') return 5000 + a;
+  if (k === 'dang') return 4200 + a;
+  if (k === 'sure') return 2200 + a;
+  if (k === 'done') return 2800 + a;
+  return 3000 + a;   // 1-3 palabras: "oui", "bonjour"…, pero podría seguir
 }
 // Si el texto parcial no cambia y suena completo, no se espera al cierre del reconocimiento (en Android llega tarde)
 const stallMs = k => k === 'sure' ? 800 : k === 'done' ? 1300 : 0;
@@ -1088,17 +1098,17 @@ function startMeter(stream) {
   } catch { stream.getTracks().forEach(t => t.stop()); }
 }
 function stopMeter() { if (!micMeter) return; clearInterval(micMeter.iv); try { micMeter.stream.getTracks().forEach(t => t.stop()); micMeter.ac.close(); } catch {} micMeter = null; }
-function clearPending() { clearTimeout(sendTimer); sendTimer = null; clearTimeout(stallTimer); cancelSpec(); pending = ''; }
+function clearPending() { dropTurn(); clearTimeout(sendTimer); sendTimer = null; clearTimeout(stallTimer); cancelSpec(); pending = ''; }
 let stallTimer = null, specTimer = null, sentBy = 'timer', waitUsed = 0, lastSend = { by: '', wait: 0 }, teacherDoneAt = 0;
 // ---- Respuesta preparada: tras una pausa corta el profesor ya piensa, pero no habla hasta confirmar que terminaste.
 // Si sigues hablando, se descarta, se escucha todo y se responde al conjunto. Solo con el modelo local (Gemma): no gasta el tope de Haiku.
 let spec = null;
 function cancelSpec() { clearTimeout(specTimer); specTimer = null; if (spec) { try { spec.ctrl.abort(); } catch {} if (spec.started) logEv('spec_drop', { ms: Date.now() - spec.t0 }); spec = null; } }
-const specOK = text => !['B1', 'B2'].includes(curLevel()) && !lessonActive && !busy && !NOT_UNDERSTOOD.test(text) && ['sure', 'done', 'short'].includes(endingKind(text));
+// En todos los niveles: así el micrófono sigue abierto mientras el profesor piensa y, si sigues, no se pierde nada
+const specOK = text => !lessonActive && !busy && !(NOT_UNDERSTOOD.test(text) && wordCount(text) <= 5) && ['sure', 'done', 'short'].includes(endingKind(text));
 function specStart(text) {
   if (spec || busy || !inCall || !text) return;
   const s = spec = { text, ctrl: new AbortController(), ready: false, timeOk: false, res: null, err: null, t0: Date.now(), started: true };
-  setState('thinking', 'Te escuché…');
   (async () => {
     try { preAssess(text); s.res = await askLLM(text, s.ctrl.signal); } catch (e) { s.err = e; }
     s.ready = true;
@@ -1113,21 +1123,21 @@ function commitSpec() {
 function flushPending(s) {
   clearTimeout(sendTimer); sendTimer = null; clearTimeout(stallTimer); clearTimeout(specTimer); specTimer = null;
   if (!s && spec && spec.ready && !spec.err && spec.text === pending.trim()) s = spec;
-  const t = s ? s.text : pending.trim(); pending = '';
+  const t = s ? s.text : pending.trim(); pending = ''; dropTurn();
   if (!s) cancelSpec(); else spec = null;
   lastSend = { by: sentBy, wait: (sentBy === 'timer' || sentBy === 'stall') ? waitUsed : 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0, spec: !!s }; sentBy = 'timer';
   if (t && inCall && !busy) handleUser(t, undefined, s);
 }
-// Cuándo empezar a pensar y cuándo confirmar, según cómo suena el final de la frase
-const specTimes = k => k === 'sure' ? [300, 600] : k === 'done' ? [450, 800] : [900, 1300];
+// Cuándo empezar a pensar (la respuesta no se dice hasta pasar la espera completa). En B1/B2 más tarde: cada descarte gasta cupo
+const specStartMs = () => ['B1', 'B2'].includes(curLevel()) ? 1600 : 1000;
 function armSend() {
   clearTimeout(sendTimer); clearTimeout(specTimer);
   const k = endingKind(pending);
   const gone = pcSTT && voiceEndAt ? Date.now() - voiceEndAt : 0, left = ms => Math.max(150, ms - gone);   // con el PC, ya hubo silencio mientras transcribía
   if (specOK(pending)) {
-    const [t1, t2] = specTimes(k); waitUsed = t2 + LEVEL_ADJ() / 2;
-    setState('thinking', 'Te escuché…');
-    specTimer = setTimeout(() => specStart(pending), Math.max(0, t1 - gone));
+    waitUsed = silenceMs(pending);
+    $('status').textContent = '« ' + pending + ' » · sigue si quieres, o toca el círculo';
+    specTimer = setTimeout(() => specStart(pending), Math.max(0, specStartMs() - gone));
     let extra = 0;
     const confirm = () => {
       if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 1800) { extra += 600; waitUsed += 600; sendTimer = setTimeout(confirm, 600); return; }
@@ -1138,7 +1148,7 @@ function armSend() {
     return;
   }
   waitUsed = silenceMs(pending); let extra = 0;
-  if (waitUsed <= 1800) setState('thinking', 'Te escuché…'); else $('status').textContent = '« ' + pending + ' » · te sigo escuchando';
+  $('status').textContent = '« ' + pending + ' » · te sigo escuchando';
   const fire = () => {
     if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 4000) { extra += 700; waitUsed += 700; sendTimer = setTimeout(fire, 700); return; }   // aún se oye tu voz
     flushPending();
@@ -1150,6 +1160,7 @@ function listen() {
   if (!inCall || muted || busy || document.hidden) return;
   if (!canHear()) { setState('idle', IOS && STANDALONE ? 'En la app instalada no puedo oírte ahora: abre la página en Safari, o escribe abajo.' : 'Ahora no puedo oírte en este navegador: escribe abajo.'); return; }
   if (rec && rec.pc) rec.abort();
+  if (!pending) dropTurn();   // turno nuevo
   const me = rec = newRec();
   rec.lang = L().tts;
   rec.interimResults = true;
@@ -1169,10 +1180,10 @@ function listen() {
     for (const r of e.results) t += r[0].transcript;
     heard = t;
     const fin = [...e.results].filter(r => r.isFinal && r[0].confidence > 0); if (fin.length) lastConf = fin.reduce((a, r) => a + r[0].confidence, 0) / fin.length;
-    $('status').textContent = '« ' + (pending + ' ' + t).trim() + ' »' + hint;
-    if ($('orb').classList.contains('thinking') && !busy) setState('listening', '« ' + (pending + ' ' + t).trim() + ' »' + hint);
+    $('status').textContent = '« ' + (me.whole ? t : pending + ' ' + t).trim() + ' »' + hint;
+    if ($('orb').classList.contains('thinking') && !busy) setState('listening', '« ' + (me.whole ? t : pending + ' ' + t).trim() + ' »' + hint);
     clearTimeout(stallTimer);
-    const full = (pending + ' ' + t).trim(), sm = stallMs(endingKind(full));
+    const full = (me.whole ? t : pending + ' ' + t).trim(), sm = stallMs(endingKind(full));
     if (sm && me === rec && !me.pc) stallTimer = setTimeout(() => {
       if (!inCall || busy || me !== rec || !full) return;
       sentBy = 'stall'; waitUsed = sm;
@@ -1191,7 +1202,7 @@ function listen() {
   };
   rec.onend = () => {
     if (!inCall || busy || me !== rec) return;
-    if (heard.trim()) pending = (pending + ' ' + heard).trim();
+    if (heard.trim()) pending = (me.whole ? heard : pending + ' ' + heard).trim();
     if (sendNow) { sendNow = false; return flushPending(); }
     if (pending && !sendTimer) armSend();   // espera un rato por si sigues
     setTimeout(listen, heard.trim() ? 0 : 250);
@@ -1552,6 +1563,7 @@ async function listenOnce(maxMs = 9000, lang) {
 function listenRaw(maxMs = 9000, lang) {
   return new Promise(res => {
     if (!canHear() || muted) return res(null);
+    dropTurn();
     const r = rec = newRec(); let out = [], done = false;
     const fin = v => { if (done) return; done = true; clearTimeout(tm); try { r.abort(); } catch {} res(v); };
     let tm, waited = 0;

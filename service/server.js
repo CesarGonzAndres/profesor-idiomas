@@ -203,7 +203,7 @@ async function transcribeAny(wav, lang, alts) {
 async function transcribe(wav, lang) {
   const b = 'pi' + crypto.randomBytes(12).toString('hex');
   const field = (n, v) => Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`);
-  const body = Buffer.concat([field('language', lang), field('response_format', 'verbose_json'), field('temperature', '0.0'), field('temperature_inc', '0.0'), field('suppress_nst', 'true'), ...(HINTS[lang] ? [field('prompt', HINTS[lang])] : []),
+  const body = Buffer.concat([field('language', lang), field('response_format', 'verbose_json'), field('temperature', '0.0'), field('temperature_inc', '0.0'), field('suppress_nst', 'true'), field('beam_size', '5'), ...(HINTS[lang] ? [field('prompt', HINTS[lang])] : []),
     Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n`), wav, Buffer.from(`\r\n--${b}--\r\n`)]);
   const r = await request(whisperBase + '/inference', { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=' + b }, body, timeout: 30000 });
   // Con el detector de voz, whisper-server responde 500 a un audio sin voz mientras no haya transcrito nada todavía
