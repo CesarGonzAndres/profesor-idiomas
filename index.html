@@ -504,9 +504,9 @@ let sessionSummary = '', summarizing = null;
 let engine = null;
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-let svcSTT = false, svcTTS = [];   // idiomas con voz natural en el PC del profesor
+let svcSTT = false, svcTurn = false, svcTTS = [];   // idiomas con voz natural en el PC del profesor
 async function healthy(url) {
-  try { const r = await withTimeout(fetch(url + '/health'), 5000); if (!r.ok) return false; const j = await withTimeout(r.json(), 3000).catch(() => ({})); svcSTT = !!j.stt; svcTTS = Array.isArray(j.tts) ? j.tts : []; return true; }
+  try { const r = await withTimeout(fetch(url + '/health'), 5000); if (!r.ok) return false; const j = await withTimeout(r.json(), 3000).catch(() => ({})); svcSTT = !!j.stt; svcTTS = Array.isArray(j.tts) ? j.tts : []; svcTurn = !!j.turn; return true; }
   catch { return false; }
 }
 // Busca el servicio: primero en este equipo, luego la última dirección conocida, y al final la anunciada (firmada) por el PC
@@ -563,7 +563,7 @@ async function detectEngine() {
   const svc = await findService();
   if (svc) {
     const session = LS('session');
-    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1', stt: svcSTT, tts: svcTTS };
+    if (session || !(window.PI_CONFIG || {}).requireLogin) return { provider: 'service', key: session || '', model: 'auto', url: svc + '/v1', stt: svcSTT, turn: svcTurn, tts: svcTTS };
     return { needLogin: true, url: svc };
   }
   return { sleeping: true };
@@ -707,6 +707,23 @@ function closeMic() {
   mic.stream = mic.src = mic.node = mic.mute = null; mic.pre = [];
   audioSession('playback');   // en iPhone, para que la voz del profesor salga por el altavoz y a buen volumen
 }
+// Interrumpir hablando: mientras el profesor piensa o habla, si te oye seguido, se calla y escucha desde tu primera sílaba
+const barge = { armed: false, run: 0, gap: 0, ring: [], frames: null, rate: 0, off: false, said: '' };
+function bargeArm() { Object.assign(barge, { run: 0, gap: 0, ring: [], frames: null, said: '', armed: pcSTT && !IOS && !barge.off && micLive() }); }
+function bargeFrame(d, rms, ms, rate) {
+  if (barge.frames) { if (barge.frames.length * ms < 15000) barge.frames.push(d); return; }
+  barge.ring.push(d); while (barge.ring.length * ms > 900) barge.ring.shift();
+  if (rms > Math.max(mic.floor * 4, 0.025)) { barge.run += ms; barge.gap = 0; } else if ((barge.gap += ms) > 200) barge.run = 0;
+  if (barge.run < 300) return;   // un golpe o una tos corta no cortan
+  barge.armed = false; barge.frames = barge.ring.slice(); barge.rate = rate;
+  skipSpeech = true; logEv('barge'); stopSpeech(); setState('listening', 'Te oigo…');
+}
+// Sin audífonos puede oírse a sí mismo: si lo «interrumpido» es lo que él decía, se descarta y no se vuelve a cortar en esta llamada
+function isEcho(heard, said) {
+  const words = t => String(t).toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').split(/\s+/).filter(Boolean);
+  const h = words(heard), s = new Set(words(said));
+  return h.length >= 3 && h.filter(w => s.has(w)).length / h.length >= 0.7;
+}
 function micFrame(d, rate) {
   mic.lastFrame = Date.now();
   let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
@@ -716,6 +733,7 @@ function micFrame(d, rate) {
   // Ruido continuo (calle, ventilador): lo más bajo de los últimos 3 s es ruido aunque parezca voz
   mic.recent.push(rms); while (mic.recent.length * ms > 3000) mic.recent.shift();
   if (mic.recent.length * ms > 2500) { const low = [...mic.recent].sort((a, b) => a - b)[Math.floor(mic.recent.length * 0.05)]; if (low > mic.floor) mic.floor = Math.min(0.05, low); }
+  if (!c && (barge.armed || barge.frames)) return bargeFrame(d, rms, ms, rate);
   if (!c || !c.buf) {   // ruido de fondo: baja rápido, sube despacio
     mic.floor = rms < mic.floor ? mic.floor * 0.7 + rms * 0.3 : mic.floor + (rms - mic.floor) * 0.01;
     mic.floor = Math.min(0.05, Math.max(0.0015, mic.floor));
@@ -744,6 +762,11 @@ const dropTurn = () => { turnAudio = []; turnMs = 0; };
 class PCRec {
   constructor() { this.pc = true; this.lang = 'fr-FR'; this.parts = []; this.confs = []; this.inflight = 0; this.chain = Promise.resolve(); this.buf = null; this.run = 0; this.dead = false; this.ctrl = new AbortController(); }
   start() {
+    if (barge.frames) {   // ya venías hablando
+      const len = barge.frames.reduce((a, c) => a + c.length, 0) * 1000 / barge.rate;
+      Object.assign(this, { buf: barge.frames, len, rate: barge.rate, voiced: barge.run, quiet: 0, told: true, barged: true });
+      barge.frames = null;
+    }
     mic.consumer = this; const t0 = Date.now();
     openMic().then(() => {
       if (this.dead) return;
@@ -767,12 +790,15 @@ class PCRec {
     this.buf.push(d); this.len += ms;
     if (rms > thr * 0.7) { this.voiced += ms; this.quiet = 0; lastVoiceAt = Date.now(); } else this.quiet += ms;
     if (!this.told && this.voiced >= 250) { this.told = true; lastVoiceAt = Date.now(); this.onspeechstart && this.onspeechstart(); }
-    if (this.quiet >= END_MS || this.len >= MAX_MS) this.cut();
+    if (this.quiet >= (this.endMs || END_MS) || this.len >= MAX_MS) this.cut();
   }
   cut() {
     const chunks = this.buf; if (!chunks) return;
     this.buf = null; this.run = 0;
-    if (this.voiced < 250) return;   // un golpe o un ruido, no una frase
+    if (this.voiced < 250) {   // un golpe o un ruido, no una frase; si ya había texto, el turno no se queda colgado
+      if (this.parts.length || this.failed) this.maybeEnd();
+      return;
+    }
     voiceEndAt = Date.now() - this.quiet;
     this.inflight++; this.onprocessing && this.onprocessing();
     const ms = chunks.reduce((a, c) => a + c.length, 0) * 1000 / this.rate;
@@ -788,10 +814,10 @@ class PCRec {
     for (let k = 0; k < 2 && !this.dead; k++) {
       const timer = setTimeout(() => this.ctrl.abort(), 20000);
       try {
-        const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/stt?lang=' + target + (own.length ? '&alt=' + own.join(',') : ''), { method: 'POST', signal: this.ctrl.signal, headers: { 'content-type': 'audio/wav', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: wav });
+        const r = await fetch(engine.url.replace(/\/v1\/?$/, '') + '/stt?lang=' + target + (own.length ? '&alt=' + own.join(',') : '') + (this.endMs ? '&turn=1' : ''), { method: 'POST', signal: this.ctrl.signal, headers: { 'content-type': 'audio/wav', 'x-dev': devId, ...(engine.key ? { authorization: 'Bearer ' + engine.key } : {}) }, body: wav });
         const j = await r.json().catch(() => ({}));
         if (r.ok) {
-          sttFails = 0; if (j.text && j.lang && j.lang !== target) spokenLang = j.lang;
+          this.turnP = j.turn; sttFails = 0; if (j.text && j.lang && j.lang !== target) spokenLang = j.lang;
           if (j.text) { if (joined) { this.whole = true; this.parts = []; this.confs = []; } this.parts.push(j.text); if (j.confidence > 0) this.confs.push(j.confidence); }
           logEv('stt', { ms: Date.now() - t0, pc_ms: j.ms, kb: Math.round(wav.size / 1024), empty: !j.text });
           return;
@@ -1098,7 +1124,8 @@ function startMeter(stream) {
   } catch { stream.getTracks().forEach(t => t.stop()); }
 }
 function stopMeter() { if (!micMeter) return; clearInterval(micMeter.iv); try { micMeter.stream.getTracks().forEach(t => t.stop()); micMeter.ac.close(); } catch {} micMeter = null; }
-function clearPending() { dropTurn(); clearTimeout(sendTimer); sendTimer = null; clearTimeout(stallTimer); cancelSpec(); pending = ''; }
+let turnP;   // probabilidad de que hayas terminado, según cómo sonó
+function clearPending() { turnP = undefined; dropTurn(); clearTimeout(sendTimer); sendTimer = null; clearTimeout(stallTimer); cancelSpec(); pending = ''; }
 let stallTimer = null, specTimer = null, sentBy = 'timer', waitUsed = 0, lastSend = { by: '', wait: 0 }, teacherDoneAt = 0;
 // ---- Respuesta preparada: tras una pausa corta el profesor ya piensa, pero no habla hasta confirmar que terminaste.
 // Si sigues hablando, se descarta, se escucha todo y se responde al conjunto. Solo con el modelo local (Gemma): no gasta el tope de Haiku.
@@ -1125,19 +1152,26 @@ function flushPending(s) {
   if (!s && spec && spec.ready && !spec.err && spec.text === pending.trim()) s = spec;
   const t = s ? s.text : pending.trim(); pending = ''; dropTurn();
   if (!s) cancelSpec(); else spec = null;
-  lastSend = { by: sentBy, wait: (sentBy === 'timer' || sentBy === 'stall') ? waitUsed : 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0, spec: !!s }; sentBy = 'timer';
+  lastSend = { by: sentBy, wait: (sentBy === 'timer' || sentBy === 'stall') ? waitUsed : 0, gap: teacherDoneAt ? Date.now() - teacherDoneAt : 0, spec: !!s, p: turnP }; sentBy = 'timer';
   if (t && inCall && !busy) handleUser(t, undefined, s);
 }
 // Cuándo empezar a pensar (la respuesta no se dice hasta pasar la espera completa). En B1/B2 más tarde: cada descarte gasta cupo
 const specStartMs = () => ['B1', 'B2'].includes(curLevel()) ? 1600 : 1000;
+// Silencio total antes de contestar cuando el PC también juzgó cómo sonó: corto si sonó terminado, largo si sigues pensando
+function turnWait(k, p) {
+  const a = ['A0', 'A1'].includes(curLevel()) ? 250 : 0;
+  if (k === 'fill') return 3500 + a;
+  if (k === 'dang') return (p >= 0.8 ? 2200 : 3200) + a;
+  return (p >= 0.7 ? 600 : p >= 0.4 ? 1300 : 2600) + (k === 'short' ? 250 : 0) + a;
+}
 function armSend() {
   clearTimeout(sendTimer); clearTimeout(specTimer);
-  const k = endingKind(pending);
+  const k = endingKind(pending), heardEnd = pcSTT && turnP !== undefined;
   const gone = pcSTT && voiceEndAt ? Date.now() - voiceEndAt : 0, left = ms => Math.max(150, ms - gone);   // con el PC, ya hubo silencio mientras transcribía
   if (specOK(pending)) {
-    waitUsed = silenceMs(pending);
+    waitUsed = heardEnd ? turnWait(k, turnP) : silenceMs(pending);
     $('status').textContent = '« ' + pending + ' » · sigue si quieres, o toca el círculo';
-    specTimer = setTimeout(() => specStart(pending), Math.max(0, specStartMs() - gone));
+    specTimer = setTimeout(() => specStart(pending), Math.max(0, (heardEnd ? turnP >= 0.7 ? 0 : turnP >= 0.4 ? 400 : 1200 : specStartMs()) - gone));
     let extra = 0;
     const confirm = () => {
       if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 1800) { extra += 600; waitUsed += 600; sendTimer = setTimeout(confirm, 600); return; }
@@ -1147,7 +1181,7 @@ function armSend() {
     sendTimer = setTimeout(confirm, left(waitUsed));
     return;
   }
-  waitUsed = silenceMs(pending); let extra = 0;
+  waitUsed = heardEnd ? turnWait(k, turnP) : silenceMs(pending); let extra = 0;
   $('status').textContent = '« ' + pending + ' » · te sigo escuchando';
   const fire = () => {
     if (micMeter && Date.now() - lastVoiceAt < 900 && extra < 4000) { extra += 700; waitUsed += 700; sendTimer = setTimeout(fire, 700); return; }   // aún se oye tu voz
@@ -1164,6 +1198,7 @@ function listen() {
   const me = rec = newRec();
   rec.lang = L().tts;
   rec.interimResults = true;
+  if (me.pc && engine?.turn) me.endMs = 300;   // con detector de turno, se transcribe en cada pausa corta
   rec.maxAlternatives = 1;
   let heard = '';
   const hint = ' · toca el círculo para enviar ya';
@@ -1179,6 +1214,8 @@ function listen() {
     let t = '';
     for (const r of e.results) t += r[0].transcript;
     heard = t;
+    if (me.barged && isEcho(t, barge.said)) { heard = ''; barge.off = true; dropTurn(); logEv('echo', { msg: t }); return; }
+    turnP = me.turnP;
     const fin = [...e.results].filter(r => r.isFinal && r[0].confidence > 0); if (fin.length) lastConf = fin.reduce((a, r) => a + r[0].confidence, 0) / fin.length;
     $('status').textContent = '« ' + (me.whole ? t : pending + ' ' + t).trim() + ' »' + hint;
     if ($('orb').classList.contains('thinking') && !busy) setState('listening', '« ' + (me.whole ? t : pending + ' ' + t).trim() + ' »' + hint);
@@ -1228,6 +1265,7 @@ async function handleUser(text, shown, s) {
   addMsg('u', shown || text);
   setState('thinking', 'El profesor piensa…');
   const t0 = keep ? keep.t0 : Date.now(), ls = lastSend, lvBefore = curLevel(); lastSend = { by: '', wait: 0, gap: 0 };
+  bargeArm();
   try {
     const artificial = /^\(El alumno acaba/.test(text) || /^(Habla más despacio|¿Puedes repetirlo|No entendí)/.test(text);
     // Una pregunta en su propio idioma no cuenta para el nivel
@@ -1241,7 +1279,7 @@ async function handleUser(text, shown, s) {
     if (!artificial && !native) observe(text, r, !!ex);
     callTurns++;
     if (!artificial) { callLog.push({ u: text.slice(0, 300), fr: r.fr.slice(0, 200), ex: (r.ex || '').slice(0, 200) }); if (callLog.length > 24) callLog.shift(); }
-    logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
+    logEv('turn', { u: text, fr: r.fr, es: r.es, ex: r.ex, by: ls.by, spec: !!ls.spec, wait: ls.wait, turn_p: ls.p, gap: ls.gap, think: Date.now() - t0, model: ex ? '' : lastModel, lvl: lvBefore, lvl_after: curLevel(), nv: r.nv == null ? undefined : r.nv, words: wordCount(text), conf: Math.round(lastConf * 100) / 100, quick: artificial, explain: !!ex, lang: $('lang').value });
     const sv = slowMode; if (r.slow) slowMode = true;
     addMsg('t', plain(r.fr), plain(r.es));
     if (!ex) lastTeacherFr = plain(r.fr);
@@ -1250,6 +1288,7 @@ async function handleUser(text, shown, s) {
     renderReview();
     setState('speaking', 'El profesor habla…');
     summarizing = maybeSummarize().finally(() => { summarizing = null; });
+    barge.said = r.fr + ' ' + (r.ex || '');
     if (r.ex && r.exPos !== 'after') await sayEs(r.ex, r.exLang);
     await speak(r.fr);
     if (r.ex && r.exPos === 'after') await sayEs(r.ex, r.exLang);
@@ -1258,8 +1297,8 @@ async function handleUser(text, shown, s) {
     logEv('error', { msg: e.message });
     addMsg('t', '⚠️ ' + e.message);
   }
-  busy = false; skipSpeech = false; teacherDoneAt = Date.now(); lastVoiceAt = 0;
-  if (inCall && actDue() && !/^\(El alumno acaba de hacer/.test(text)) { runActivity(); return; }
+  barge.armed = false; busy = false; skipSpeech = false; teacherDoneAt = Date.now(); lastVoiceAt = 0;
+  if (inCall && !barge.frames && actDue() && !/^\(El alumno acaba de hacer/.test(text)) { runActivity(); return; }
   if (inCall) { setState('idle', ''); listen(); }
 }
 
@@ -1953,7 +1992,7 @@ async function startCall() {
   $('log').innerHTML = '';
   $('setup').classList.add('hidden');
   $('call').classList.remove('hidden');
-  inCall = true; hungUp = false; spokenLang = ''; muted = false; startedAt = Date.now(); keepAwake();
+  inCall = true; barge.off = false; barge.frames = null; hungUp = false; spokenLang = ''; muted = false; startedAt = Date.now(); keepAwake();
   $('back').classList.remove('hidden'); try { window.history.pushState({ call: 1 }, ''); } catch {}
   showMuted(); setBar(null);
   learnedNow = []; noVoiceTold = false;
@@ -2010,7 +2049,7 @@ function hangUp() {
   try { if (inCall && window.history.state && window.history.state.call) { suppressPop = true; window.history.back(); } } catch {}
   if (inCall) { const mins = (Date.now() - startedAt) / 60000, tn = callTurns; setTimeout(() => { if (tn >= 3 && !inCall) showSummary(mins, tn); }, 400); logEv('call_end', { minutes: mins, turns: callTurns, lvl: curLevel() }); markSession((Date.now() - startedAt) / 60000); saveSessionMemory(); }
   stopMeter();
-  inCall = false; busy = false; lessonActive = false; releaseWake();
+  inCall = false; busy = false; lessonActive = false; releaseWake(); barge.armed = false; barge.frames = null;
   try { rec && rec.abort(); } catch {}
   hungUp = true; stopSpeech(); closeMic();
   $('call').classList.add('hidden'); $('back').classList.add('hidden');

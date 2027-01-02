@@ -29,7 +29,9 @@ const cfg = Object.assign({
   // Voz natural: Pocket TTS (Kyutai), corre en el procesador (service/instalar-voz-natural.ps1). ttsUrl apunta a uno ya en marcha.
   ttsDir: path.join(DIR, 'tts'), ttsPort: 8789, ttsUrls: {}, ttsModels: { fr: 'french', es: 'spanish' }, ttsVoice: 'estelle', ttsPerIpPerMinute: 90, ttsDailyChars: 400000, devTtsChars: 100000,
   // Whisper: programa y modelo en la carpeta de datos (service/instalar-voz.ps1). whisperUrl apunta a uno ya en marcha.
-  whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 4000, devSttCap: 800, sttPerIpPerMinute: 40
+  whisperDir: path.join(DIR, 'whisper'), whisperPort: 8788, whisperUrl: '', whisperArgs: [], sttDailyCap: 12000, devSttCap: 3000, sttPerIpPerMinute: 90,
+  // Fin de turno (service/turn.py): modelo en la carpeta de datos, Python el de la voz natural
+  turnModel: path.join(DIR, 'turn', 'smart-turn.onnx'), turnPort: 8791, turnUrl: ''
 }, readJSON('config.json', {}));
 const allowedEmail = String(cfg.allowedEmail || '').toLowerCase();
 if (!cfg.ntfyTopic) cfg.ntfyTopic = appTopic();
@@ -270,6 +272,33 @@ function synthesize(base, text, res, headers) {
 const stopTTS = () => { for (const { child } of ttsVoices) try { if (child && process.platform === 'win32') require('child_process').execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); else child && child.kill(); } catch {} };
 process.on('exit', stopTTS);
 
+// ---------- Fin de turno: por cómo suena, ¿terminó de hablar? ----------
+let turnReady = false, turnChild = null;
+const turnBase = cfg.turnUrl || 'http://127.0.0.1:' + cfg.turnPort;
+async function startTurn() {
+  if (cfg.turnUrl) return;
+  const later = () => setTimeout(startTurn, 60000).unref();
+  try { await request(turnBase + '/', { timeout: 2000 }); return later(); } catch {}
+  const py = [path.join(cfg.ttsDir, 'venv', 'Scripts', 'python.exe'), path.join(cfg.ttsDir, 'venv', 'bin', 'python')].find(f => fs.existsSync(f));
+  if (!py || !fs.existsSync(cfg.turnModel)) return later();   // aún no está instalado
+  let done = false;
+  const again = why => { if (done) return; done = true; turnReady = false; log('El detector de turno se cerró (' + why + '); reintento en 60 s'); later(); };
+  let c;
+  try { c = spawn(py, [path.join(__dirname, 'turn.py'), cfg.turnModel, String(cfg.turnPort)], { windowsHide: true, stdio: 'ignore' }); }
+  catch (e) { return again(e.message); }
+  c.on('error', e => again(e.message)); c.on('exit', code => again('código ' + code));
+  turnChild = c;
+}
+async function probeTurn() {
+  try { const ok = (await request(turnBase + '/', { timeout: 3000 })).status === 200; if (ok !== turnReady) log('Detector de turno', ok ? 'listo' : 'no disponible'); turnReady = ok; }
+  catch { turnReady = false; }
+}
+async function turnScore(wav) {
+  try { const p = JSON.parse((await request(turnBase + '/', { method: 'POST', body: wav, timeout: 1500 })).text).p; return Number.isFinite(p) ? Math.round(p * 100) / 100 : undefined; }
+  catch { return undefined; }
+}
+process.on('exit', () => { try { turnChild && turnChild.kill(); } catch {} });
+
 // ---------- Registro de llamadas (solo en este PC; no hay ninguna ruta que lo devuelva) ----------
 const LOGDIR = path.join(DIR, 'logs');
 const cut = v => typeof v === 'string' ? v.slice(0, 1500) : (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : (typeof v === 'boolean' ? v : undefined));
@@ -311,7 +340,7 @@ const server = http.createServer(async (req, res) => {
     const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
     const url = req.url.split('?')[0];
 
-    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady, tts: ttsLangs() });
+    if (req.method === 'GET' && url === '/health') return send(200, { ok: true, stt: sttReady, tts: ttsLangs(), turn: turnReady });
 
     if (req.method === 'POST' && url === '/auth/google') {
       if (!cfg.requireLogin) return send(404, { error: { message: 'Inicio de sesión desactivado' } });
@@ -356,7 +385,8 @@ const server = http.createServer(async (req, res) => {
         u.stt = (u.stt || 0) + 1; dv.st = (dv.st || 0) + 1; writeJSON('usage.json', u);
         const alts = String(new URL(req.url, 'http://x').searchParams.get('alt') || '').split(',').filter(a => /^[a-z]{2}$/.test(a) && a !== lang).slice(0, 3);
         const t0 = Date.now(), job = sttChain.then(() => transcribeAny(wav, lang, alts)); sttChain = job.catch(() => {});   // de una en una: comparte la GPU con el modelo
-        try { const { probs, ...out } = await job; return send(200, { ...out, ms: Date.now() - t0 }); }
+        try { const score = turnReady && new URL(req.url, 'http://x').searchParams.get('turn') ? turnScore(wav) : undefined;
+          const { probs, ...out } = await job; out.turn = await score; return send(200, { ...out, ms: Date.now() - t0 }); }
         catch (e) { log('Whisper falló:', e.message); probeWhisper(); return send(502, { error: { message: 'No pude entender el audio' } }); }
       } finally { sttQueue--; }
     }
@@ -410,7 +440,8 @@ server.listen(PORT, '127.0.0.1', () => {
   log(`Servicio listo en http://127.0.0.1:${PORT} · acceso: ${cfg.requireLogin ? 'solo ' + allowedEmail + ' (Google)' : 'abierto a quien tenga la URL'} · datos en ${DIR}`);
   log('Clave pública de firma (va en la app):', JSON.stringify(JSON.parse(fs.readFileSync(path.join(DIR, 'public-key.json'), 'utf8'))));
   startWhisper(); probeWhisper(); setInterval(probeWhisper, 4000).unref();
-  ttsVoices.forEach(startTTS); probeTTS(); setInterval(probeTTS, 4000).unref();
+  ttsVoices.forEach(startTTS); probeTTS();
+  startTurn(); probeTurn(); setInterval(probeTurn, 5000).unref(); setInterval(probeTTS, 4000).unref();
   if (cfg.tunnel) startTunnel();
 });
 
